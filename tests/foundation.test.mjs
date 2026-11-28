@@ -420,6 +420,24 @@ test('다른 사용자의 프로필·늦은 응답·저장 실패는 성공으�
 
 const demoPolicies = (date = '2026-11-28') => context.BoSo.createPolicies({ services: { mode: 'demo' }, now: () => Date.parse(date + 'T03:00:00Z') })
 
+test('전체 상태는 공개·맞춤 요청 모두 all로 전달하고 개별 상태를 유지한다', async () => {
+  const calls = []
+  const store = context.BoSo.createStore({ auth: { status: 'authenticated', user: testUser } })
+  const request = async (path) => {
+    calls.push(path)
+    return { items: [], total: 0, limit: 20, offset: 0, reference_date: '2026-11-29' }
+  }
+  const policies = context.BoSo.createPolicies({ services: { mode: 'live', request }, auth: { request }, store })
+  for (const related of [false, true]) {
+    for (const state of ['', 'all', 'active', 'ended', 'expired']) {
+      await policies.list({ state }, { related })
+      const url = new URL(calls.at(-1), 'https://example.org')
+      assert.equal(url.pathname, '/api/v1/policies' + (related ? '/for-me' : ''))
+      assert.equal(url.searchParams.get('state'), state || 'all')
+    }
+  }
+})
+
 test('정책 시연은 검색·카테고리·상태·페이지를 조합하고 빈 결과를 구분한다', async () => {
   const policies = demoPolicies()
   const first = await policies.list()

@@ -209,7 +209,7 @@ test('실제 정책은 서버 페이지·UUID·맞춤 상태·버전 비교를 �
   const result = await service.list({ page: 2, q: ' ' }, { related: true })
   assert.equal(result.pages, 2)
   assert.equal(result.items[0].eligibility_state, 'unknown')
-  assert.ok(calls[0].includes('/for-me?state=active&limit=20&offset=20'))
+  assert.ok(calls[0].includes('/for-me?state=all&limit=20&offset=20'))
   assert.ok(!calls[0].includes('q='))
   const detail = await service.detail(sample.policy_id)
   assert.equal(detail.previous, null)

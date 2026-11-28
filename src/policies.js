@@ -126,7 +126,7 @@
       async list(filters, { cards = null, related = false, eligibility, signal } = {}) {
         const normalized = normalizePolicyFilters(filters)
         if (live) {
-          const query = new URLSearchParams({ state: normalized.state || 'active', limit: '20', offset: String((normalized.page - 1) * 20) })
+          const query = new URLSearchParams({ state: normalized.state || 'all', limit: '20', offset: String((normalized.page - 1) * 20) })
           for (const key of ['q', 'category']) if (normalized[key]) query.set(key, normalized[key])
           if (eligibility !== undefined) {
             if (!related || !['eligible', 'not_eligible', 'unknown'].includes(eligibility)) throw error('INVALID_POLICY_FILTER', '대상 필터를 확인해 주세요.')
@@ -355,10 +355,10 @@
       else {
         const form = find('search')
         for (const [name, choices] of [['category', categories], ['state', states]]) {
-          for (const [value, label] of Object.entries(choices).filter(([value]) => value !== 'superseded')) {
+          for (const [value, label] of Object.entries(choices).filter(([value]) => !['superseded', 'all'].includes(value))) {
             const option = document.createElement('option'); option.value = value; option.textContent = label; form.elements[name].append(option)
           }
-          form.elements[name].value = filters[name] || ''
+          form.elements[name].value = filters[name] === 'all' ? '' : filters[name] || ''
         }
         form.elements.q.value = filters.q || ''
         form.addEventListener('submit', (event) => {
