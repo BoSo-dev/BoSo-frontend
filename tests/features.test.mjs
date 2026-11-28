@@ -163,3 +163,30 @@ test('시연 저장은 재생성 후 유지하고 손상·쓰기 실패는 메�
     await assert.rejects(memory.resetDemo(), { code: 'STORAGE_FAILED' })
   } finally { delete context.localStorage }
 })
+
+test('실제 정책은 서버 페이지·UUID·맞춤 상태·버전 비교를 사용한다', async () => {
+  const sample = { policy_id: webcrypto.randomUUID(), version_id: webcrypto.randomUUID(), policy_key: 'policy', version: 1, title: '정책', summary: '요약', category: 'transport_card', state: 'active', is_current: true, effective_from: '2026-01-01', effective_until: null, reviewed_on: '2026-11-29', lifecycle: 'active', content: '<script>text</script>', change_summary: '최초', eligibility: { additional_requirements: ['조건 확인'] }, sources: [{ kind: 'official_page', title: '출처', url: 'https://example.org/policy', checked_on: '2026-11-29' }], actions: [] }
+  const calls = []
+  const { store } = fixture()
+  const request = async (path) => {
+    calls.push(path)
+    if (path.includes('/changes')) return { before: null, after: sample, changed_fields: ['summary'] }
+    if (path.includes('/for-me')) return { items: [{ ...sample, eligibility_state: 'unknown', eligibility_reasons: ['정보 부족'] }], total: 21, limit: 20, offset: 20, reference_date: '2026-11-29' }
+    if (path.includes('?')) return { items: [sample], total: 21, limit: 20, offset: 20, reference_date: '2026-11-29' }
+    return sample
+  }
+  const service = context.BoSo.createPolicies({ services: { mode: 'live', request }, auth: { request }, store })
+  const result = await service.list({ page: 2, q: ' ' }, { related: true })
+  assert.equal(result.pages, 2)
+  assert.equal(result.items[0].eligibility_state, 'unknown')
+  assert.ok(calls[0].includes('/for-me?state=active&limit=20&offset=20'))
+  assert.ok(!calls[0].includes('q='))
+  const detail = await service.detail(sample.policy_id)
+  assert.equal(detail.previous, null)
+  assert.equal(detail.policy.content, sample.content)
+  assert.equal(detail.policy.is_example, false)
+  assert.equal((await service.versions(sample.policy_id)).total, 21)
+  await assert.rejects(service.version(sample.policy_id, 0), { code: 'INVALID_POLICY_FILTER' })
+  const broken = context.BoSo.createPolicies({ services: { mode: 'live', request: async () => ({ items: [{}], total: 1, limit: 20, offset: 0, reference_date: '2026-11-29' }) } })
+  await assert.rejects(broken.list(), { code: 'INVALID_RESPONSE' })
+})

@@ -434,6 +434,7 @@ test('정책 시연은 검색·카테고리·상태·페이지를 조합하고 �
   assert.equal((await policies.list({}, { cards: ['k_pass'] })).total, 1)
   assert.equal((await policies.list({}, { cards: ['other_or_none'] })).total, 0)
   assert.equal((await policies.list({ state: 'active' })).total, 3)
+  assert.equal((await policies.list({ state: 'all' })).total, 5)
   assert.equal((await policies.list({ state: 'ended' })).total, 1)
   assert.equal((await policies.list({ state: 'expired' })).total, 1)
   assert.equal((await policies.list({ q: ' K-패스 ', category: 'transport_card', state: 'active' })).total, 1)
@@ -470,17 +471,17 @@ test('정책 적용 시작일·종료일 포함 경계와 한국 기준일을 �
   assert.equal((await kst.detail('demo-k-pass')).policy.reference_date, '2027-01-01')
 })
 
-test('미확정 정책 HTTP 계약은 경로 추측·네트워크 호출·시연 성공 대체를 하지 않는다', async () => {
+test('실제 정책은 시연 키를 UUID로 사용하지 않고 서버 오류를 유지한다', async () => {
   let called = 0
-  const live = context.BoSo.createPolicies({ services: { mode: 'live', request() { called++ } } })
-  await assert.rejects(live.list(), { code: 'POLICY_API_UNAVAILABLE' })
-  await assert.rejects(live.detail('demo-k-pass'), { code: 'POLICY_API_UNAVAILABLE' })
-  assert.equal(called, 0)
+  const live = context.BoSo.createPolicies({ services: { mode: 'live', request() { called++; throw new TypeError('network') } } })
+  await assert.rejects(live.list(), /network/)
+  await assert.rejects(live.detail('demo-k-pass'), { code: 'POLICY_NOT_FOUND' })
+  assert.equal(called, 1)
 })
 
 test('정책 필터·URL은 허용 값을 검사하고 검색어를 안전한 해시로 인코딩한다', () => {
   const { normalizePolicyFilters, policyHref, safePolicyUrl } = context.BoSo
-  for (const filter of [{ q: 'x'.repeat(101) }, { category: '__proto__' }, { state: 'constructor' }, { page: 0 }, { page: -1 }, { page: '1.5' }, { page: '1x' }]) assert.throws(() => normalizePolicyFilters(filter), { code: 'INVALID_POLICY_FILTER' })
+  for (const filter of [{ q: 'x'.repeat(101) }, { category: '__proto__' }, { state: 'constructor' }, { state: 'superseded' }, { page: 0 }, { page: -1 }, { page: '1.5' }, { page: '1x' }]) assert.throws(() => normalizePolicyFilters(filter), { code: 'INVALID_POLICY_FILTER' })
   const href = policyHref({ q: 'a&state=ended', category: 'transport_card', page: 2 }, 'demo-k-pass')
   const query = new URLSearchParams(href.split('?')[1])
   assert.equal(query.get('q'), 'a&state=ended')

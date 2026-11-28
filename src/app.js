@@ -19,7 +19,7 @@
     const store = window.BoSo.createStore({ route: null, mode: services.mode, auth: { status: 'loading', user: null, error: null } })
     const auth = window.BoSo.createAuth({ services, store })
     const profile = window.BoSo.createProfile({ auth, services, store })
-    const policies = window.BoSo.createPolicies({ services })
+    const policies = window.BoSo.createPolicies({ services, auth, store })
     const todos = window.BoSo.createTodos({ auth, services, store })
     const chat = window.BoSo.createChat({ auth, services, store, todos })
     const notifications = window.BoSo.createNotifications({ auth, services, store })
