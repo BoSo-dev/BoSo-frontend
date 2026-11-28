@@ -120,13 +120,13 @@ test('시연 알림 읽음·모두 읽음·계정별 분리와 구독', async ()
   store.setState({ auth: { status: 'authenticated', user: { ...user, id: webcrypto.randomUUID() } } })
   assert.equal((await notifications.summary()).unread, 2)
 })
-test('실제 알림 계약이 없으면 임의 API와 시연 대체를 사용하지 않는다', async () => {
+test('실제 알림 서버 실패를 시연 데이터로 대체하지 않는다', async () => {
   let requests = 0
   const { options } = fixture('live', async () => { requests++; throw new Error('Unexpected request') })
   const notifications = context.BoSo.createNotifications(options)
-  await assert.rejects(notifications.list(), { code: 'NOTIFICATION_API_UNAVAILABLE' })
-  await assert.rejects(notifications.readAll(), { code: 'NOTIFICATION_API_UNAVAILABLE' })
-  assert.equal(requests, 0)
+  await assert.rejects(notifications.list(), /Unexpected request/)
+  await assert.rejects(notifications.readAll(), /Unexpected request/)
+  assert.equal(requests, 2)
 })
 test('시연 초기화는 현재 계정만 지우고 실제 모드에서는 거부한다', async () => {
   const { todos, store } = fixture()
@@ -162,6 +162,36 @@ test('시연 저장은 재생성 후 유지하고 손상·쓰기 실패는 메�
     context.localStorage.removeItem = () => { throw new Error('Denied') }
     await assert.rejects(memory.resetDemo(), { code: 'STORAGE_FAILED' })
   } finally { delete context.localStorage }
+})
+
+
+test('실제 알림은 필터·동기화·읽음 계약을 변환하고 늦은 응답을 거부한다', async () => {
+  const sample = { id: webcrypto.randomUUID(), todo_id: webcrypto.randomUUID(), kind: 'due_soon', title: '알림', body: '내용', due_date: null, read_at: null, created_at: '2026-11-29T00:00:00Z' }
+  const calls = []
+  const { options, store } = fixture('live', async (path, init) => {
+    calls.push({ path, init })
+    if (path.endsWith('/sync')) return { created: 1, todo_created: 1, todo_archived: 0 }
+    if (path.endsWith('/unread-count')) return { count: 1 }
+    if (path.endsWith('/read-all')) return { updated: 1 }
+    if (path.endsWith('/read')) return { ...sample, read_at: sample.created_at }
+    return { items: [sample], total: 1, limit: 20, offset: 20 }
+  })
+  const service = context.BoSo.createNotifications(options)
+  await service.sync()
+  const result = await service.list('read', 20)
+  assert.equal(result.items[0].message, sample.body)
+  assert.equal(result.items[0].target.id, sample.todo_id)
+  assert.ok(calls[1].path.includes('unread=false'))
+  assert.equal((await service.summary()).unread, 1)
+  await service.read(sample.id)
+  await service.readAll()
+  for (const call of calls.filter((call) => call.init?.method === 'POST')) assert.equal(JSON.stringify(call.init.json), '{}')
+  let finish
+  options.auth.request = () => new Promise((resolve) => { finish = resolve })
+  const pending = service.read(sample.id)
+  store.setState({ auth: { status: 'anonymous', user: null } })
+  finish(sample)
+  await assert.rejects(pending, { code: 'AUTH_REQUIRED' })
 })
 
 test('실제 정책은 서버 페이지·UUID·맞춤 상태·버전 비교를 사용한다', async () => {
