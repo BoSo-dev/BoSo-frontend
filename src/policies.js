@@ -2,7 +2,7 @@
   'use strict'
 
   const categories = { transport_card: '교통카드', transport_fare: '교통 요금', transport_support: '교통 지원', transport_service: '교통 서비스' }
-  const states = { active: '적용 중', ended: '종료', expired: '기간 만료' }
+  const states = { active: '적용 중', ended: '종료', expired: '기간 만료', all: '전체', superseded: '이전 버전' }
   const error = (code, message, status = 0) => new global.BoSo.ApiError(status, { code, message })
   // 아래 자료는 실제 정책·혜택·검수 결과가 아닌 화면 동작 전용 예시다.
   const exampleSource = { kind: 'example', title: '직접 작성한 화면 시연 자료 — 공식 출처 아님', url: 'https://example.invalid/policy', checked_on: '2026-11-27' }
@@ -38,15 +38,53 @@
 
   function normalizePolicyFilters({ q = '', category = '', state = '', page = 1 } = {}) {
     if (typeof q !== 'string' || q.trim().length > 100 ||
-      category !== '' && !Object.hasOwn(categories, category) || state !== '' && !Object.hasOwn(states, state) ||
+      category !== '' && !Object.hasOwn(categories, category) || state !== '' && !['active', 'ended', 'expired', 'all'].includes(state) ||
       !/^\d{1,5}$/.test(String(page)) || Number(page) < 1) throw error('INVALID_POLICY_FILTER', '검색어는 100자 이내로 입력하고 검색 조건을 다시 선택해 주세요.')
     return { q: q.trim(), category, state, page: Number(page) }
   }
 
-  function createPolicies({ services, now = Date.now }) {
+  function createPolicies({ services, auth, store, now = Date.now }) {
     const today = () => new Date(now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)
-    const available = () => {
-      if (services.mode !== 'demo') throw error('POLICY_API_UNAVAILABLE', '정책 정보를 준비하고 있어요. 현재는 시연 모드에서 예시를 살펴볼 수 있습니다.')
+    const live = services.mode !== 'demo'
+    const endpoint = '/api/v1/policies'
+    const invalid = () => error('INVALID_RESPONSE', '서버 응답 형식을 확인할 수 없습니다.')
+    const uuid = (value) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+    const date = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
+    const text = (value) => typeof value === 'string' && value.length > 0 && value.length <= 10000
+    function row(value, detail = false) {
+      if (!value || !uuid(value.policy_id) || !uuid(value.version_id) || !text(value.policy_key) || !Number.isInteger(value.version) || value.version < 1 || !text(value.title) || !text(value.summary) || !Object.hasOwn(categories, value.category) || !['active', 'ended', 'expired', 'superseded'].includes(value.state) || typeof value.is_current !== 'boolean' || !date(value.effective_from) || !(value.effective_until === null || date(value.effective_until)) || !date(value.reviewed_on)) throw invalid()
+      if (detail && (!text(value.content) || !text(value.change_summary) || !['active', 'ended'].includes(value.lifecycle) || !value.eligibility || !Array.isArray(value.eligibility.additional_requirements) || !value.eligibility.additional_requirements.every(text) || !Array.isArray(value.sources) || !Array.isArray(value.actions))) throw invalid()
+      if (detail) {
+        for (const source of value.sources) if (!text(source.title) || !['public_api', 'official_page', 'example'].includes(source.kind) || !safePolicyUrl(source.url) || !date(source.checked_on)) throw invalid()
+        for (const action of value.actions) if (!uuid(action.id) || !text(action.title) || !text(action.description) || !(action.due_date === null || date(action.due_date))) throw invalid()
+      }
+      const conditions = detail ? [...value.eligibility.additional_requirements] : []
+      if (detail) {
+        if (value.eligibility.age_min != null) conditions.push(`최소 나이: ${value.eligibility.age_min}세`)
+        if (value.eligibility.age_max != null) conditions.push(`최대 나이: ${value.eligibility.age_max}세`)
+        for (const [key, label] of [['region_codes', '지역 코드'], ['transport_cards', '교통카드 코드'], ['transport_modes', '이동 수단 코드']]) {
+          const values = value.eligibility[key]
+          if (values !== undefined && (!Array.isArray(values) || !values.every(text))) throw invalid()
+          if (values?.length) conditions.push(`${label}: ${values.join(', ')}`)
+        }
+        if (value.eligibility.requires_confirmation) conditions.push('공식 조건의 추가 확인이 필요합니다.')
+      }
+      return { ...value, is_example: detail && value.sources.some((source) => source.kind === 'example'), conditions, ai_summary: value.summary }
+    }
+    async function request(path, { related = false, ...options } = {}) {
+      const captured = store?.getState().auth
+      if (related && captured?.status !== 'authenticated') throw error('AUTH_REQUIRED', '로그인이 필요합니다.', 401)
+      const result = await (related ? auth.request(endpoint + path, options) : services.request(endpoint + path, options))
+      if (related && store.getState().auth !== captured) throw error('AUTH_REQUIRED', '인증 상태가 변경되었습니다.', 401)
+      return result
+    }
+    function validatePage(value) {
+      if (!value || !Array.isArray(value.items) || !Number.isSafeInteger(value.total) || value.total < 0 || !Number.isInteger(value.limit) || value.limit < 1 || value.limit > 100 || !Number.isSafeInteger(value.offset) || value.offset < 0 || !date(value.reference_date) || value.items.length > value.limit) throw invalid()
+      return { ...value, items: value.items.map((item) => row(item)) }
+    }
+    function pathFor(id) {
+      if (!uuid(id)) throw error('POLICY_NOT_FOUND', 'ID를 확인해 주세요.', 404)
+      return '/' + id
     }
     function snapshot(policy, row) {
       const state = row.lifecycle === 'ended' ? 'ended' : row.effective_until && row.effective_until < today() ? 'expired' : 'active'
@@ -56,19 +94,62 @@
       return policy.versions.filter((row) => row.effective_from <= today()).sort((a, b) => b.effective_from.localeCompare(a.effective_from) || b.version - a.version)[0]
     }
     return Object.freeze({
-      async list(filters, { cards = null } = {}) {
-        available()
+      async categories(options = {}) {
+        if (!live) return Object.entries(categories).map(([code, label]) => ({ code, label }))
+        const values = await request('/categories', options)
+        if (!Array.isArray(values) || values.length !== 4 || new Set(values.map((item) => item.code)).size !== 4 || values.some((item) => !Object.hasOwn(categories, item.code) || !text(item.label))) throw invalid()
+        return values
+      },
+      async versions(id, { limit = 20, offset = 0, ...options } = {}) {
+        return validatePage(await request(pathFor(id) + '/versions?' + new URLSearchParams({ limit, offset }), options))
+      },
+      async version(id, version, options = {}) {
+        if (!Number.isInteger(version) || version < 1) throw error('INVALID_POLICY_FILTER', '버전 번호를 확인해 주세요.')
+        return row(await request(pathFor(id) + '/versions/' + version, options), true)
+      },
+      async sources(id, options = {}) {
+        const result = await request(pathFor(id) + '/sources', options)
+        if (result?.policy_id !== id || !uuid(result.version_id) || !Array.isArray(result.sources) || result.sources.some((source) => !text(source.title) || !date(source.checked_on) || !safePolicyUrl(source.url))) throw invalid()
+        return result
+      },
+      async changes(id, { fromVersion, toVersion, ...options } = {}) {
+        const query = new URLSearchParams()
+        for (const [key, value] of [['from_version', fromVersion], ['to_version', toVersion]]) {
+          if (value === undefined) continue
+          if (!Number.isInteger(value) || value < 1) throw error('INVALID_POLICY_FILTER', '버전 번호를 확인해 주세요.')
+          query.set(key, value)
+        }
+        const result = await request(pathFor(id) + '/changes?' + query, options)
+        if (!result || !Array.isArray(result.changed_fields) || !result.changed_fields.every(text)) throw invalid()
+        return { before: result.before === null ? null : row(result.before, true), after: row(result.after, true), changed_fields: result.changed_fields }
+      },
+      async list(filters, { cards = null, related = false, eligibility, signal } = {}) {
         const normalized = normalizePolicyFilters(filters)
+        if (live) {
+          const query = new URLSearchParams({ state: normalized.state || 'all', limit: '20', offset: String((normalized.page - 1) * 20) })
+          for (const key of ['q', 'category']) if (normalized[key]) query.set(key, normalized[key])
+          if (eligibility !== undefined) {
+            if (!related || !['eligible', 'not_eligible', 'unknown'].includes(eligibility)) throw error('INVALID_POLICY_FILTER', '대상 필터를 확인해 주세요.')
+            query.set('eligibility', eligibility)
+          }
+          const result = validatePage(await request((related ? '/for-me' : '') + '?' + query, { related, signal }))
+          if (related && result.items.some((item) => !['eligible', 'not_eligible', 'unknown'].includes(item.eligibility_state) || !Array.isArray(item.eligibility_reasons) || !item.eligibility_reasons.every(text))) throw invalid()
+          return { ...result, pages: Math.max(1, Math.ceil(result.total / result.limit)), filters: normalized }
+        }
         const items = examples.flatMap((policy) => current(policy) ? [snapshot(policy, current(policy))] : [])
-          .filter((row) => (cards === null || cards.some((card) => ({ k_pass: 'demo-k-pass', climate_card: 'demo-climate-card' })[card] === row.policy_key)) && (!normalized.q || (row.title + ' ' + row.summary + ' ' + row.change_summary).toLocaleLowerCase('ko-KR').includes(normalized.q.toLocaleLowerCase('ko-KR'))) &&
-            (!normalized.category || row.category === normalized.category) && (!normalized.state || row.state === normalized.state))
+          .filter((row) => (cards === null || cards.some((card) => ({ k_pass: 'demo-k-pass', climate_card: 'demo-climate-card' })[card] === (row.policy_id || row.policy_key))) && (!normalized.q || (row.title + ' ' + row.summary + ' ' + row.change_summary).toLocaleLowerCase('ko-KR').includes(normalized.q.toLocaleLowerCase('ko-KR'))) &&
+            (!normalized.category || row.category === normalized.category) && (!normalized.state || normalized.state === 'all' || row.state === normalized.state))
           .sort((a, b) => b.reviewed_on.localeCompare(a.reviewed_on) || a.policy_key.localeCompare(b.policy_key))
         const pages = Math.max(1, Math.ceil(items.length / 3))
         const page = Math.min(normalized.page, pages)
         return { items: items.slice((page - 1) * 3, page * 3), total: items.length, pages, filters: { ...normalized, page } }
       },
-      async detail(id) {
-        available()
+      async detail(id, { version, ...options } = {}) {
+        if (live) {
+          const policy = version === undefined ? row(await request(pathFor(id), options), true) : await this.version(id, version, options)
+          const changes = await this.changes(id, { ...options, toVersion: policy.version })
+          return { policy, previous: changes.before }
+        }
         const policy = examples.find((item) => item.policy_key === id)
         const selected = policy && current(policy)
         if (!selected) throw error('POLICY_NOT_FOUND', '정책을 찾을 수 없습니다.', 404)
@@ -93,18 +174,31 @@
     text('category', categories[row.category])
     text('state', states[row.state])
     text('summary', row.summary)
-    text('period', '적용 기간(시연): ' + row.effective_from + ' ~ ' + (row.effective_until || '종료일 미정'))
-    text('review', `검수일(시연): ${row.reviewed_on} · 버전 ${row.version}`)
+    text('period', (row.is_example ? '적용 기간(시연): ' : '적용 기간: ') + row.effective_from + ' ~ ' + (row.effective_until || '종료일 미정'))
+    text('review', `검수일${row.is_example ? '(시연)' : ''}: ${row.reviewed_on} · 버전 ${row.version}`)
+  }
+  function policyEligibilityMessage(row) {
+    const status = { eligible: '대상 조건 충족', not_eligible: '대상 조건 미충족', unknown: '추가 확인 필요' }[row.eligibility_state]
+    if (!status) return ''
+    const labels = { age: '나이', region_code: '거주 지역', transport_cards: '보유 교통카드', transport_modes: '이동 수단' }
+    const reasons = row.eligibility_reasons.map((code) => {
+      if (code === 'additional_confirmation') return '공식 조건의 추가 확인이 필요합니다.'
+      if (code === 'policy_inactive') return '현재 적용 중인 정책이 아닙니다.'
+      if (Object.hasOwn(labels, code)) return labels[code] + (row.eligibility_state === 'not_eligible' ? ' 조건을 충족하지 않습니다.' : ' 정보 확인이 필요합니다.')
+      return '상세에서 대상 조건을 확인해 주세요.'
+    })
+    return [status, ...new Set(reasons)].join(' · ')
   }
   function policyCard(row, filters, home = false) {
     const fragment = document.getElementById('policy-card').content.cloneNode(true)
     const article = fragment.querySelector('article')
     fillPolicyMeta(article, row)
+    article.querySelector('[data-policy-example]').hidden = !row.is_example
     const link = article.querySelector('[data-policy-link]')
     link.textContent = row.title
-    link.href = policyHref(filters, row.policy_key)
+    link.href = policyHref(filters, (row.policy_id || row.policy_key))
     article.querySelector('[data-policy-card-detail]').href = link.href
-    article.querySelector('[data-policy-card-change]').textContent = row.change_summary
+    article.querySelector('[data-policy-card-change]').textContent = row.change_summary || policyEligibilityMessage(row) || '상세에서 변경 내용을 확인해 주세요.'
     article.querySelector('[data-policy-card-before]').textContent = row.version > 1 ? '이전 정책 안내를 확인해 주세요.' : '이전 버전이 없는 최초 안내입니다.'
     article.querySelector('[data-policy-card-after]').textContent = row.summary
     if (home) {
@@ -124,6 +218,7 @@
     const tab = params.get('tab') === 'related' ? 'related' : 'all'
     const capturedAuth = store.getState().auth
     let cards = null
+    let categoryLabels = categories
     const find = (name) => main.querySelector(`[data-policy-${name}]`)
     const status = home ? find('home-status') : find('status')
     const list = home ? find('home-list') : find('list')
@@ -148,7 +243,7 @@
         if (disposed || store.getState().auth !== capturedAuth) return
         cards = saved.profile.transport_cards
         value.textContent = cards.length ? cards.map((code) => saved.options.transport_cards.find((item) => item.code === code)?.label || code).join(', ') : '등록한 카드가 없어요.'
-        find('related-note').textContent = '등록한 카드와 관련된 안내입니다. 정책 적용 대상 여부를 뜻하지 않습니다.'
+        find('related-note').textContent = services.mode === 'demo' ? '등록한 카드와 관련된 안내입니다. 정책 적용 대상 여부를 뜻하지 않습니다.' : '맞춤 목록에서 서버의 대상 판단과 추가 확인 사유를 확인해 주세요.'
       } catch {
         if (!disposed) value.textContent = '교통 정보를 확인하지 못했어요. 내 정보에서 다시 확인해 주세요.'
       }
@@ -161,6 +256,10 @@
     function detail({ policy, previous }) {
       const scope = find('detail')
       fillPolicyMeta(scope, policy)
+      scope.querySelector('[data-policy-category]').textContent = categoryLabels[policy.category]
+      scope.querySelector('[data-policy-example]').hidden = !policy.is_example
+      find('summary-note').textContent = policy.is_example ? '미리 작성한 요약 예시입니다.' : '서버에 저장된 요약입니다. 별도 AI 생성 기능은 제공하지 않습니다.'
+      find('source-note').textContent = policy.is_example ? '시연 자료입니다. 예시 주소는 연결하지 않습니다.' : '공식 출처와 확인일을 살펴보세요.'
       scope.querySelector('h1').textContent = policy.title
       document.title = policy.title + ' | BoSo'
       find('content').textContent = policy.content
@@ -173,7 +272,7 @@
       }))
       find('actions').replaceChildren(...(policy.state === 'active' ? policy.actions : []).map((action) => {
         const item = document.createElement('li')
-        item.textContent = `${action.title}: ${action.description} · 마감일(시연): ${action.due_date || '정해지지 않음'}`
+        item.textContent = `${action.title}: ${action.description} · 마감일${policy.is_example ? '(시연)' : ''}: ${action.due_date || '정해지지 않음'}`
         return item
       }))
       if (!find('actions').children.length) {
@@ -182,14 +281,48 @@
       find('sources').replaceChildren(...policy.sources.map((source) => {
         const item = document.createElement('li')
         const description = document.createElement('p')
-        description.textContent = `${source.title} · 확인일(시연): ${source.checked_on}`
-        const address = document.createElement('span')
-        address.textContent = source.url + ' (예시 주소, 연결하지 않음)'
+        description.textContent = `${source.title} · 확인일${source.kind === 'example' ? '(시연)' : ''}: ${source.checked_on}`
+        const safe = source.kind !== 'example' && safePolicyUrl(source.url)
+        const address = document.createElement(safe ? 'a' : 'span')
+        address.textContent = source.url + (source.kind === 'example' ? ' (예시 주소, 연결하지 않음)' : '')
+        if (safe) { address.href = safe; address.target = '_blank'; address.rel = 'noopener noreferrer' }
         item.append(description, address)
         return item
       }))
+      if (services.mode !== 'demo') {
+        let history = scope.querySelector('[data-policy-history]')
+        if (!history) {
+          history = document.createElement('section')
+          history.className = 'card policy-panel'
+          history.dataset.policyHistory = ''
+          scope.querySelector('.policy-detail-main').append(history)
+        }
+        void showHistory(history)
+      }
       scope.hidden = false
-      status.textContent = '시연 정책의 상세 내용입니다. 실제 정책과 구분해 주세요.'
+      status.textContent = policy.is_example ? '시연 정책의 상세 내용입니다. 실제 정책과 구분해 주세요.' : '서버에 등록된 정책입니다. 공식 출처와 적용 조건을 확인해 주세요.'
+    }
+    async function showHistory(root, offset = 0) {
+      try {
+        const result = await policies.versions(id, { offset, signal: controller.signal })
+        if (disposed || store.getState().auth !== capturedAuth) return
+        const title = document.createElement('h2'); title.textContent = '버전 이력'
+        root.replaceChildren(title)
+        for (const row of result.items) {
+          const link = document.createElement('a')
+          link.className = 'button button--secondary'
+          link.textContent = `버전 ${row.version} · ${row.reviewed_on} · ${states[row.state]}`
+          link.href = policyHref({ ...filters, tab }, id) + '&version=' + row.version
+          root.append(link)
+        }
+        for (const [label, next] of [['이전 이력', offset - result.limit], ['다음 이력', offset + result.limit]]) {
+          if (next < 0 || next >= result.total) continue
+          const button = document.createElement('button')
+          button.type = 'button'; button.className = 'button button--secondary'; button.textContent = label
+          button.addEventListener('click', () => { void showHistory(root, next) })
+          root.append(button)
+        }
+      } catch (problem) { if (!disposed && store.getState().auth === capturedAuth) fail(problem) }
     }
     async function load() {
       const current = ++sequence
@@ -198,17 +331,21 @@
       if (retry) { retry.disabled = true; retry.hidden = true }
       try {
         if (!home && id === null && tab === 'related' && cards === null && services.mode === 'demo') throw error('INVALID_POLICY_FILTER', '내 관련 소식은 로그인 후 내 정보에서 교통카드를 등록하면 확인할 수 있어요.')
-        const result = id !== null ? await policies.detail(id) : await policies.list(home ? {} : filters, { cards: !home && tab === 'related' ? cards : null })
-        if (disposed || sequence !== current) return
+        const result = id !== null ? await policies.detail(id, { signal: controller.signal, version: params.has('version') ? Number(params.get('version')) : undefined }) : await policies.list(home ? {} : filters, { cards: !home && tab === 'related' ? cards : null, related: !home && tab === 'related', signal: controller.signal })
+        if (disposed || sequence !== current || store.getState().auth !== capturedAuth) return
         if (home) {
-          status.textContent = '개인별 AI 추천은 준비 중입니다. 정책 요약 예시를 먼저 살펴보세요.'
-          if (result.items[0]) find('home-link').href = policyHref({}, result.items[0].policy_key)
+          status.textContent = '개인별 AI 추천은 준비 중입니다. 정책 목록과 요약을 확인해 주세요.'
+          if (result.items[0]) find('home-link').href = policyHref({}, (result.items[0].policy_id || result.items[0].policy_key))
           return
         }
         if (id !== null) detail(result)
         else {
-          list.replaceChildren(...result.items.map((row) => policyCard(row, { ...result.filters, tab }, false)))
-          status.textContent = home ? '시연 정책 소식입니다. 실제 정책이 아닙니다.' : result.total ? `시연 정책 ${result.total}개 · ${result.filters.page}/${result.pages} 페이지` : '검색 결과가 없습니다. 검색어나 선택 조건을 바꿔 보세요.'
+          list.replaceChildren(...result.items.map((row) => {
+            const fragment = policyCard(row, { ...result.filters, tab }, false)
+            fragment.querySelector('[data-policy-category]').textContent = categoryLabels[row.category]
+            return fragment
+          }))
+          status.textContent = home ? '시연 정책 소식입니다. 실제 정책이 아닙니다.' : result.total ? `${services.mode === 'demo' ? '시연 정책' : '정책'} ${result.total}개 · ${result.filters.page}/${result.pages} 페이지` : '검색 결과가 없습니다. 검색어나 선택 조건을 바꿔 보세요.'
           if (!home) {
             const pagination = find('pagination')
             pagination.replaceChildren()
@@ -222,7 +359,7 @@
             }
           }
         }
-      } catch (problem) { if (!disposed && sequence === current) fail(problem) } finally { if (!disposed && retry) retry.disabled = false }
+      } catch (problem) { if (!disposed && sequence === current && store.getState().auth === capturedAuth) fail(problem) } finally { if (!disposed && retry) retry.disabled = false }
     }
     if (!home) {
       find('demo').hidden = services.mode !== 'demo'
@@ -230,10 +367,10 @@
       else {
         const form = find('search')
         for (const [name, choices] of [['category', categories], ['state', states]]) {
-          for (const [value, label] of Object.entries(choices)) {
+          for (const [value, label] of Object.entries(choices).filter(([value]) => !['superseded', 'all'].includes(value))) {
             const option = document.createElement('option'); option.value = value; option.textContent = label; form.elements[name].append(option)
           }
-          form.elements[name].value = filters[name] || ''
+          form.elements[name].value = filters[name] === 'all' ? '' : filters[name] || ''
         }
         form.elements.q.value = filters.q || ''
         form.addEventListener('submit', (event) => {
@@ -246,13 +383,26 @@
             else global.location.hash = target
           } catch (problem) { fail(problem) }
         })
-        if (services.mode !== 'demo') for (const control of form.elements) control.disabled = true
+
       }
       retry.addEventListener('click', () => { void load() })
     }
-    const start = global.setTimeout(async () => { await impact(); if (!disposed) void load() }, 0)
+    const start = global.setTimeout(async () => {
+      try {
+        const values = await policies.categories({ signal: controller.signal })
+        categoryLabels = Object.fromEntries(values.map((item) => [item.code, item.label]))
+        if (disposed) return
+        if (!home && id === null) {
+          const select = find('search').elements.category
+          select.replaceChildren(new Option('전체', ''), ...values.map((item) => new Option(item.label, item.code)))
+          select.value = filters.category || ''
+        }
+        await impact()
+        if (!disposed) void load()
+      } catch (problem) { if (!disposed) fail(problem) }
+    }, 0)
     return () => { disposed = true; sequence++; global.clearTimeout(start); controller.abort() }
   }
 
-  Object.assign(global.BoSo, { createPolicies, normalizePolicyFilters, safePolicyUrl, policyMessage, mountPolicies, policyHref })
+  Object.assign(global.BoSo, { createPolicies, normalizePolicyFilters, safePolicyUrl, policyMessage, policyEligibilityMessage, mountPolicies, policyHref })
 })(globalThis)

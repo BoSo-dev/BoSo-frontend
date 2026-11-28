@@ -16,30 +16,68 @@
   function createNotifications(context) {
     const owned = f.owned({ ...context, namespace: 'notifications', seed, validate })
     const listeners = new Set()
-    const available = () => { if (context.services.mode !== 'demo') throw f.fail('NOTIFICATION_API_UNAVAILABLE', '알림 HTTP 계약이 준비되지 않았습니다.') }
+    const live = context.services.mode !== 'demo'
+    const endpoint = '/api/v1/notifications'
+    function item(row) {
+      if (!row || !f.uuid(row.id) || !f.uuid(row.todo_id) || !['new_todo', 'due_soon'].includes(row.kind) || !f.text(row.title, 200) || !f.text(row.body) || !(row.due_date === null || f.date(row.due_date)) || !(row.read_at === null || f.time(row.read_at)) || !f.time(row.created_at)) throw f.invalid()
+      return { ...row, message: row.body, type: 'todo', target: { type: 'todo', id: row.todo_id } }
+    }
+    const request = (state, path, options) => owned.request(state, endpoint + path, options)
     const notify = () => { for (const listener of [...listeners]) listener() }
     return Object.freeze({
       get persistent() { return owned.persistent },
+      async sync(options = {}) {
+        const state = owned.owner()
+        if (!live) return { created: 0, todo_created: 0, todo_archived: 0 }
+        const result = await request(state, '/sync', { ...options, method: 'POST', json: {} })
+        if (!result || !['created', 'todo_created', 'todo_archived'].every((key) => f.count(result[key]))) throw f.invalid()
+        notify()
+        return result
+      },
       async resetDemo() { owned.reset() },
       subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
-      async list(filter = 'all', offset = 0) {
-        const state = owned.owner(); available()
+      async list(filter = 'all', offset = 0, options = {}) {
+        const state = owned.owner()
         if (!['all', 'unread', 'read'].includes(filter) || !f.count(offset)) throw f.fail('INVALID_INPUT', '잘못된 알림 조건')
+        if (live) {
+          const query = new URLSearchParams({ limit: '20', offset: String(offset) })
+          if (filter !== 'all') query.set('unread', String(filter === 'unread'))
+          const result = await request(state, '?' + query, options)
+          if (!result || !Array.isArray(result.items) || !f.count(result.total) || result.limit !== 20 || result.offset !== offset || result.items.length > 20) throw f.invalid()
+          return { ...result, items: result.items.map(item) }
+        }
         const items = owned.local(state).filter((row) => filter === 'all' || (filter === 'read' ? row.read_at !== null : row.read_at === null)).sort((a, b) => b.created_at.localeCompare(a.created_at))
         return { items: items.slice(offset, offset + 20), total: items.length, offset, limit: 20 }
       },
-      async summary() {
-        const state = owned.owner(); available()
+      async summary(options = {}) {
+        const state = owned.owner()
+        if (live) {
+          const result = await request(state, '/unread-count', options)
+          if (!f.count(result?.count)) throw f.invalid()
+          return { unread: result.count }
+        }
         return { unread: owned.local(state).filter((row) => row.read_at === null).length }
       },
-      async read(notificationId) {
-        const state = owned.owner(); available()
+      async read(notificationId, options = {}) {
+        const state = owned.owner()
+        if (!f.uuid(notificationId)) throw f.fail('INVALID_INPUT', 'ID를 확인해 주세요.')
+        if (live) {
+          const result = item(await request(state, '/' + notificationId + '/read', { ...options, method: 'POST', json: {} }))
+          notify()
+          return result
+        }
         const values = owned.local(state), row = values.find((value) => value.id === notificationId)
         if (!row) throw f.fail('INVALID_INPUT', '알림을 찾을 수 없습니다.')
         row.read_at = row.read_at || new Date().toISOString(); owned.save(state, values); notify(); return f.copy(row)
       },
-      async readAll() {
-        const state = owned.owner(); available()
+      async readAll(options = {}) {
+        const state = owned.owner()
+        if (live) {
+          const result = await request(state, '/read-all', { ...options, method: 'POST', json: {} })
+          if (!f.count(result?.updated)) throw f.invalid()
+          notify()
+          return result
+        }
         const now = new Date().toISOString(), values = owned.local(state)
         for (const row of values) row.read_at = row.read_at || now
         owned.save(state, values); notify()
@@ -58,7 +96,7 @@
       if (busy) return
       busy = true
       try {
-        await notifications.read(row.id)
+        await notifications.read(row.id, { signal: page.signal() })
         if (!page.alive()) return
         if (navigate) global.location.hash = targetHref(row)
         else { await load(); page.message('읽음으로 표시했습니다.') }
@@ -67,14 +105,15 @@
     async function load() {
       page.message('알림을 확인하고 있어요.')
       try {
-        const [list, summary] = await Promise.all([notifications.list(filter, offset), notifications.summary()])
+        const [list, summary] = await Promise.all([notifications.list(filter, offset, { signal: page.signal() }), notifications.summary({ signal: page.signal() })])
         if (!page.alive()) return false
         tools.replaceChildren()
         for (const [value, label] of [['all', '전체'], ['unread', '안 읽음'], ['read', '읽음']]) tools.append(f.link(label, '#/notifications?filter=' + value, filter === value ? 'primary' : 'subtle'))
+        tools.append(f.button('새로고침', () => { void refresh() }, 'secondary'))
         tools.append(f.button('모두 읽음', async () => {
           if (busy) return
           busy = true
-          try { await notifications.readAll(); if (await load()) page.message('모든 알림을 읽음으로 표시했습니다.') } catch (problem) { page.message(f.message(problem), true) } finally { busy = false }
+          try { await notifications.readAll({ signal: page.signal() }); if (await load()) page.message('모든 알림을 읽음으로 표시했습니다.') } catch (problem) { page.message(f.message(problem), true) } finally { busy = false }
         }, 'secondary'))
         body.replaceChildren()
         if (!list.items.length) body.append(f.el('p', {}, '해당하는 알림이 없습니다.'))
@@ -87,14 +126,19 @@
         }
         if (offset > 0) body.append(f.link('이전 페이지', `#/notifications?filter=${filter}&offset=${Math.max(0, offset - 20)}`))
         if (offset + list.items.length < list.total) body.append(f.link('다음 페이지', `#/notifications?filter=${filter}&offset=${offset + 20}`))
-        page.message(`읽지 않은 알림 ${summary.unread}개 · 시연 알림입니다.`)
+        page.message(`읽지 않은 알림 ${summary.unread}개${context.services.mode === 'demo' ? ' · 시연 알림입니다.' : ''}`)
         return true
       } catch (problem) {
         if (page.alive()) { body.replaceChildren(f.el('p', {}, f.message(problem))); page.message(f.message(problem), true) }
         return false
       }
     }
-    const start = global.setTimeout(() => { void load() }, 0)
+    async function refresh() {
+      if (busy) return
+      busy = true
+      try { await notifications.sync({ signal: page.signal() }); if (page.alive()) await load() } catch (problem) { page.message(f.message(problem), true) } finally { busy = false }
+    }
+    const start = global.setTimeout(() => { void refresh() }, 0)
     return () => { global.clearTimeout(start); page.dispose() }
   }
   function mountNotificationBadge({ notifications, store }) {

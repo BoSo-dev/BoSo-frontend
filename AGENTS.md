@@ -13,7 +13,7 @@
 - UTF-8, LF, 공백 2칸, 작은따옴표·세미콜론 생략을 따른다. 함수·변수는 camelCase, 클래스는 PascalCase, 파일명은 소문자와 필요한 하이픈을 사용한다.
 - 공통 HTML·template은 index.html, 이동·화면 조립은 src/app.js, API·상태는 src/services.js, 인증은 src/auth.js, 프로필 서비스·화면 연결은 src/profile.js, 스타일은 src/styles.css에 둔다. 실제 기능이 커질 때만 JS 파일을 추가한다.
 - 브라우저 코드는 일반 script와 IIFE로 작성한다. 공유 연결점은 window.BoSo다. 외부 ES module·동적 import·CDN·런타임 HTML fetch에 의존하지 않는다.
-- 정책 서비스·화면 연결은 src/policies.js에 둔다. 현재 정책 HTTP 목록·상세·요약 계약이 없으므로 실제 모드는 준비 안내만 표시하고 추정 경로를 호출하지 않는다. 계약 확정 후 서비스와 응답 검증을 함께 추가한다.
+- 정책 서비스·화면 연결은 src/policies.js에 둔다. 정책은 확인한 HTTP 목록·상세·출처·이력·변경 비교·맞춤 조회 계약과 응답 검증을 사용한다. 요약은 서버 저장값이며 별도 AI 생성 경로를 추측하지 않는다.
 - 공통 UI는 시맨틱 HTML·CSS·template으로 재사용한다. 외부 입력은 textContent로 표시하고 검증 없는 innerHTML 삽입을 피한다.
 - 해시 경로를 사용하고 main은 하나만 둔다. 키보드 이동·현재 메뉴·제목·모바일 레이아웃을 유지한다. 디자인은 기존 스타일·캐릭터와 최종 와이어프레임을 참고한다.
 - 통합기는 이중따옴표 HTML 속성과 ./ 로컬 경로를 지원한다. 이미지는 HTML img에 두며 CSS url·@import는 사용하지 않는다. 새 형식은 통합기와 테스트도 확장한다.
@@ -47,5 +47,5 @@
 - 사용자 변경 삭제, 강제 push, 기존 커밋 amend는 임의로 하지 않는다. 공통 파일·공개 설정·계약 변경은 후속 기능 영향을 기록한다.
 - 커밋·PR 제목은 <type>(<scope>): <한국어 설명>이다. 커밋 시 .agents/skills/boso-commit/SKILL.md, PR 작성 시 .agents/skills/boso-pr/SKILL.md를 읽는다. 스킬 읽기는 Git 쓰기 권한을 부여하지 않는다.
 - 지침과 README는 실제 명령·구조와 함께 갱신한다. Python·DB·마이그레이션 전용 규칙을 복사하지 않는다. 충돌 시 사용자 지시를 우선하고 미해결 충돌은 보고한다.
-- 챗봇은 src/chat.js, 알림은 src/notifications.js에서 관리한다. 챗봇 request_id의 재시도 동일성을 유지하고 실제 대화·프로필·To-Do 응답을 브라우저 영구 저장소에 저장하지 않는다. 알림 HTTP 계약이 없는 동안 실제 모드는 안내만 표시한다.
+- 챗봇은 src/chat.js, 알림은 src/notifications.js에서 관리한다. 챗봇 request_id의 재시도 동일성을 유지하고 실제 대화·프로필·To-Do 응답을 브라우저 영구 저장소에 저장하지 않는다. 알림은 확인한 HTTP 동기화·목록·개수·읽음 계약을 사용하며 실제 응답을 영속 저장하지 않는다.
 - 최종 단일 HTML 검증은 소스 트리 밖 파일 직접 열기·네트워크 없는 시연·주요 흐름·모바일·키보드를 포함한다. API 대역 검증과 실제 FastAPI/DB/Gemini 통합 검증 결과를 구분한다.

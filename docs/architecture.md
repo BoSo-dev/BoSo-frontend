@@ -20,7 +20,7 @@ HTML·CSS·Vanilla JavaScript를 사용하며 Node 내장 통합기로 단일 HT
 
 ## 화면과 상태
 
-경로는 #/home, #/login, #/signup, #/todos, #/policies, #/chat, #/profile, #/notifications다. 정책·To-Do·챗봇·알림 시연을 포함한다. 실제 정책·알림 HTTP는 준비 안내다. todos/chat/profile/notifications는 로그인 확인 후 표시한다. 비로그인은 로그인으로 이동하고 next는 내부 보호 경로의 허용 목록으로만 복귀한다. 서버 복원 중에는 대기, 연결 실패 시에는 재시도·로그인 진입을 제공한다. 잘못된 주소는 별도 안내하며 BrowserRouter·서버 fallback은 필요하지 않다.
+경로는 #/home, #/login, #/signup, #/todos, #/policies, #/chat, #/profile, #/notifications다. 정책·To-Do·챗봇·알림 시연을 포함한다. 정책·알림 HTTP도 확인한 서버 계약에 연결한다. todos/chat/profile/notifications는 로그인 확인 후 표시한다. 비로그인은 로그인으로 이동하고 next는 내부 보호 경로의 허용 목록으로만 복귀한다. 서버 복원 중에는 대기, 연결 실패 시에는 재시도·로그인 진입을 제공한다. 잘못된 주소는 별도 안내하며 BrowserRouter·서버 fallback은 필요하지 않다.
 
 main 한 곳에 template을 복제하고 외부 값은 textContent로 바인딩한다. card·button·badge·page-heading·empty-state CSS 클래스로 UI를 재사용한다. 헤더·푸터는 이동 때 다시 만들지 않는다. 최종 와이어프레임의 주요 메뉴 4개와 알림·내 정보 진입점을 반영했다.
 
@@ -48,11 +48,11 @@ createProfile은 load/save/resetDemo를 제공하고 BoSo.profile에 연결한�
 
 mountProfile은 조회·요약·편집·취소·저장·오류/재시도 UI를 연결하고 정리 함수를 반환한다. app은 화면 교체 전에 정리하여 요청을 취소한다. 요청마다 15초 제한을 새로 만들고, 인증 상태 객체가 바뀌면 늦은 결과를 폐기한다. 로그인 완료 처리 다음에 조회를 시작한다. 저장 실패 시 입력은 유지하며 재조회로 서버 저장 상태를 확인한다. 실제 DB와의 통합 검증은 별도다.
 
-## 정책 화면과 미확정 계약
+## 정책 화면과 HTTP 계약
 
-현재 백엔드는 정책 데이터 모델·검수 파일 CLI·내부 조회 서비스를 제공하지만 policies/router.py는 빈 라우터다. 정책 HTTP 목록·검색·상세·이력·AI 요약 계약은 미구현이다. 내부 PolicySnapshot을 공개 HTTP 스키마로 확정하지 않는다. 이 단계는 프론트엔드 화면·로컬 시연이며 실제 연동 완료가 아니다.
+백엔드 policies/router.py와 schemas.py에서 확인한 공개 정책 목록·검색·상세·출처·이력·변경 비교와 보호 맞춤 조회 계약을 사용한다. PolicySummary/PolicyDetail/PolicyPage를 검증하고 상세의 요약은 서버 저장값을 표시한다. 별도 AI 생성 API는 없으며 실제 서버 통합 성공은 대역 검증과 구분한다.
 
-BoSo.policies의 list(filters)/detail(policyKey)는 시연 모드에서만 자료를 반환한다. live는 POLICY_API_UNAVAILABLE을 반환하고 네트워크 요청·샘플 대체를 하지 않는다. 향후 확정된 HTTP 경로·응답 검증은 이 서비스에 추가한다. 시연 자료의 필드명은 내부 정책 모델을 참고한 프론트엔드 전용 표현이며 실제 UUID·API 계약이 아니다.
+BoSo.policies는 시연과 실제 API 처리를 분리한다. 실제 list는 서버의 total/limit/offset/reference_date를 검증하고 상세·출처·버전 이력·변경 비교는 policy_id UUID로 요청한다. 맞춤 목록은 auth.request를 사용하고 계정이 바뀐 응답을 폐기한다. 시연의 policy_key는 실제 UUID 대신 사용하지 않으며 실제 실패를 샘플 성공으로 바꾸지 않는다.
 
 검색은 제목·요약·변경 요약의 문자열 검색이다. 카테고리 4개·상태 3개·페이지당 3개의 시연을 제공한다. 해시는 #/policies?q=...&category=...&state=...&page=...이며 id=demo-k-pass 같은 시연 키를 추가하면 상세다. 목록 복귀 시 id만 제외한다. 검색어는 100자, 페이지·선택 값은 허용 범위를 검사하고 URLSearchParams로 인코딩한다.
 
@@ -69,3 +69,9 @@ mountPolicies는 홈·목록·상세 template을 연결한다. 최종 와이어�
 dev는 매 요청마다 통합하며 preview는 디스크 결과를 보여준다. 둘 다 127.0.0.1 개발 서버이고 임의 파일·API 프록시를 제공하지 않는다. 자동 새로고침은 없다. 과거 dist 출력은 자동 삭제하지 않으며 제출 시 BoSo.html만 선택한다.
 
 npm run check는 린트·Node 테스트·빌드·공백을 검사한다. 파일 모드 네트워크 차단, 요청·오류·취소·상태, CSS/JS/PNG 내장과 외부 참조 거부를 테스트한다. 실제 서버 통합과 최종 핵심 기능 시연은 후속 단계다. 화면은 file·HTTP·모바일·키보드도 확인한다.
+
+## 후속 API 연동
+
+`feat/backend-api-integration`은 PR #8이 통합된 origin/develop `ba5c8a7`에서 시작했다. 정책은 UUID·서버 페이지·맞춤 판정·저장 요약·버전 이력을 사용하고 알림은 동기화 후 조회·읽음·배지 갱신을 사용한다. 인증은 Web Locks와 BroadcastChannel로 탭 간 세션 변경을 조율하며 토큰은 각 탭의 메모리에 유지한다. 기존 시연·공개 설정 형식·단일 HTML 빌드는 유지한다. 실제 서버·DB·Gemini·배포 검증은 대역 테스트와 구분한다.
+
+검증: API 대역을 사용한 브라우저에서 정책 목록·상세·이력, 알림 동기화·읽음·배지, 두 탭 순차 갱신·다른 탭 로그아웃을 확인했다. 단일 HTML은 소스 트리 밖에 복사하여 오프라인 주요 메뉴 이동·HTTP 요청 0건을 확인했다. 320/390/768/1440px 가로 넘침과 Tab 이동을 확인했다. 실제 FastAPI·DB·Gemini 및 배포 검증은 수행하지 않았다.

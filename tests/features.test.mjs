@@ -120,13 +120,13 @@ test('시연 알림 읽음·모두 읽음·계정별 분리와 구독', async ()
   store.setState({ auth: { status: 'authenticated', user: { ...user, id: webcrypto.randomUUID() } } })
   assert.equal((await notifications.summary()).unread, 2)
 })
-test('실제 알림 계약이 없으면 임의 API와 시연 대체를 사용하지 않는다', async () => {
+test('실제 알림 서버 실패를 시연 데이터로 대체하지 않는다', async () => {
   let requests = 0
   const { options } = fixture('live', async () => { requests++; throw new Error('Unexpected request') })
   const notifications = context.BoSo.createNotifications(options)
-  await assert.rejects(notifications.list(), { code: 'NOTIFICATION_API_UNAVAILABLE' })
-  await assert.rejects(notifications.readAll(), { code: 'NOTIFICATION_API_UNAVAILABLE' })
-  assert.equal(requests, 0)
+  await assert.rejects(notifications.list(), /Unexpected request/)
+  await assert.rejects(notifications.readAll(), /Unexpected request/)
+  assert.equal(requests, 2)
 })
 test('시연 초기화는 현재 계정만 지우고 실제 모드에서는 거부한다', async () => {
   const { todos, store } = fixture()
@@ -162,4 +162,61 @@ test('시연 저장은 재생성 후 유지하고 손상·쓰기 실패는 메�
     context.localStorage.removeItem = () => { throw new Error('Denied') }
     await assert.rejects(memory.resetDemo(), { code: 'STORAGE_FAILED' })
   } finally { delete context.localStorage }
+})
+
+
+test('실제 알림은 필터·동기화·읽음 계약을 변환하고 늦은 응답을 거부한다', async () => {
+  const sample = { id: webcrypto.randomUUID(), todo_id: webcrypto.randomUUID(), kind: 'due_soon', title: '알림', body: '내용', due_date: null, read_at: null, created_at: '2026-11-29T00:00:00Z' }
+  const calls = []
+  const { options, store } = fixture('live', async (path, init) => {
+    calls.push({ path, init })
+    if (path.endsWith('/sync')) return { created: 1, todo_created: 1, todo_archived: 0 }
+    if (path.endsWith('/unread-count')) return { count: 1 }
+    if (path.endsWith('/read-all')) return { updated: 1 }
+    if (path.endsWith('/read')) return { ...sample, read_at: sample.created_at }
+    return { items: [sample], total: 1, limit: 20, offset: 20 }
+  })
+  const service = context.BoSo.createNotifications(options)
+  await service.sync()
+  const result = await service.list('read', 20)
+  assert.equal(result.items[0].message, sample.body)
+  assert.equal(result.items[0].target.id, sample.todo_id)
+  assert.ok(calls[1].path.includes('unread=false'))
+  assert.equal((await service.summary()).unread, 1)
+  await service.read(sample.id)
+  await service.readAll()
+  for (const call of calls.filter((call) => call.init?.method === 'POST')) assert.equal(JSON.stringify(call.init.json), '{}')
+  let finish
+  options.auth.request = () => new Promise((resolve) => { finish = resolve })
+  const pending = service.read(sample.id)
+  store.setState({ auth: { status: 'anonymous', user: null } })
+  finish(sample)
+  await assert.rejects(pending, { code: 'AUTH_REQUIRED' })
+})
+
+test('실제 정책은 서버 페이지·UUID·맞춤 상태·버전 비교를 사용한다', async () => {
+  const sample = { policy_id: webcrypto.randomUUID(), version_id: webcrypto.randomUUID(), policy_key: 'policy', version: 1, title: '정책', summary: '요약', category: 'transport_card', state: 'active', is_current: true, effective_from: '2026-01-01', effective_until: null, reviewed_on: '2026-11-29', lifecycle: 'active', content: '<script>text</script>', change_summary: '최초', eligibility: { additional_requirements: ['조건 확인'] }, sources: [{ kind: 'official_page', title: '출처', url: 'https://example.org/policy', checked_on: '2026-11-29' }], actions: [] }
+  const calls = []
+  const { store } = fixture()
+  const request = async (path) => {
+    calls.push(path)
+    if (path.includes('/changes')) return { before: null, after: sample, changed_fields: ['summary'] }
+    if (path.includes('/for-me')) return { items: [{ ...sample, eligibility_state: 'unknown', eligibility_reasons: ['정보 부족'] }], total: 21, limit: 20, offset: 20, reference_date: '2026-11-29' }
+    if (path.includes('?')) return { items: [sample], total: 21, limit: 20, offset: 20, reference_date: '2026-11-29' }
+    return sample
+  }
+  const service = context.BoSo.createPolicies({ services: { mode: 'live', request }, auth: { request }, store })
+  const result = await service.list({ page: 2, q: ' ' }, { related: true })
+  assert.equal(result.pages, 2)
+  assert.equal(result.items[0].eligibility_state, 'unknown')
+  assert.ok(calls[0].includes('/for-me?state=all&limit=20&offset=20'))
+  assert.ok(!calls[0].includes('q='))
+  const detail = await service.detail(sample.policy_id)
+  assert.equal(detail.previous, null)
+  assert.equal(detail.policy.content, sample.content)
+  assert.equal(detail.policy.is_example, false)
+  assert.equal((await service.versions(sample.policy_id)).total, 21)
+  await assert.rejects(service.version(sample.policy_id, 0), { code: 'INVALID_POLICY_FILTER' })
+  const broken = context.BoSo.createPolicies({ services: { mode: 'live', request: async () => ({ items: [{}], total: 1, limit: 20, offset: 0, reference_date: '2026-11-29' }) } })
+  await assert.rejects(broken.list(), { code: 'INVALID_RESPONSE' })
 })

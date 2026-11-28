@@ -7,7 +7,7 @@ import { webcrypto } from 'node:crypto'
 import { buildHtml, root } from '../scripts/build.mjs'
 
 const source = await readFile(resolve(root, 'src/services.js'), 'utf8')
-const context = vm.createContext({ URL, URLSearchParams, Headers, TextEncoder, AbortSignal, crypto: webcrypto })
+const context = vm.createContext({ navigator: { locks: { request: async (name, action) => action() } }, BroadcastChannel: class { postMessage() {} }, URL, URLSearchParams, Headers, TextEncoder, AbortSignal, crypto: webcrypto })
 vm.runInContext(source, context)
 vm.runInContext(await readFile(resolve(root, 'src/auth.js'), 'utf8'), context)
 vm.runInContext(await readFile(resolve(root, 'src/profile.js'), 'utf8'), context)
@@ -117,7 +117,7 @@ const grant = (token = 'access-test') => ({ access_token: token, csrf_token: 'cs
 const denied = (status = 401, code = 'AUTH_REQUIRED') => new context.BoSo.ApiError(status, { code, message: 'test error' })
 function authFixture(request, mode = 'live', options = {}) {
   const store = createStore({ auth: { status: 'anonymous', user: null, error: null } })
-  const auth = context.BoSo.createAuth({ services: { mode, request }, store, ...options })
+  const auth = context.BoSo.createAuth({ services: { mode, request: (path, init) => path.endsWith('/csrf') && options.bootstrap !== false ? Promise.resolve({ csrf_token: 'csrf-test' }) : request(path, init) }, store, ...options })
   return { auth, store }
 }
 
@@ -162,7 +162,7 @@ test('세션 복원은 JSON CSRF → 갱신 → Bearer 사용자 확인이며 �
     if (path.endsWith('/me')) return testUser
     if (path.endsWith('/logout')) return undefined
     throw new Error('Unexpected endpoint')
-  })
+  }, 'live', { bootstrap: false })
   await auth.initialize()
   assert.deepEqual(calls.map(({ path }) => path), ['/api/v1/auth/csrf', '/api/v1/auth/refresh', '/api/v1/auth/me'])
   assert.equal(JSON.stringify(calls[0].init.json), '{}')
@@ -172,8 +172,8 @@ test('세션 복원은 JSON CSRF → 갱신 → Bearer 사용자 확인이며 �
   assert.ok(!JSON.stringify(store.getState()).includes('access-test'))
   assert.ok(!JSON.stringify(store.getState()).includes('csrf-test'))
   await auth.logout()
-  assert.equal(calls[3].init.headers['X-CSRF-Token'], 'csrf-test')
-  assert.equal(JSON.stringify(calls[3].init.json), '{}')
+  assert.equal(calls[4].init.headers['X-CSRF-Token'], 'csrf-test')
+  assert.equal(JSON.stringify(calls[4].init.json), '{}')
   assert.equal(store.getState().auth.user, null)
 })
 
@@ -420,6 +420,36 @@ test('다른 사용자의 프로필·늦은 응답·저장 실패는 성공으�
 
 const demoPolicies = (date = '2026-11-28') => context.BoSo.createPolicies({ services: { mode: 'demo' }, now: () => Date.parse(date + 'T03:00:00Z') })
 
+test('전체 상태는 공개·맞춤 요청 모두 all로 전달하고 개별 상태를 유지한다', async () => {
+  const calls = []
+  const store = context.BoSo.createStore({ auth: { status: 'authenticated', user: testUser } })
+  const request = async (path) => {
+    calls.push(path)
+    return { items: [], total: 0, limit: 20, offset: 0, reference_date: '2026-11-29' }
+  }
+  const policies = context.BoSo.createPolicies({ services: { mode: 'live', request }, auth: { request }, store })
+  for (const related of [false, true]) {
+    for (const state of ['', 'all', 'active', 'ended', 'expired']) {
+      await policies.list({ state }, { related })
+      const url = new URL(calls.at(-1), 'https://example.org')
+      assert.equal(url.pathname, '/api/v1/policies' + (related ? '/for-me' : ''))
+      assert.equal(url.searchParams.get('state'), state || 'all')
+    }
+  }
+})
+
+test('맞춤 정책 사유는 정보 부족·조건 미충족을 구분하고 알 수 없는 코드를 노출하지 않는다', () => {
+  const message = (state, reasons) => context.BoSo.policyEligibilityMessage({ eligibility_state: state, eligibility_reasons: reasons })
+  for (const [code, label] of [['age', '나이'], ['region_code', '거주 지역'], ['transport_cards', '보유 교통카드'], ['transport_modes', '이동 수단']]) {
+    assert.equal(message('unknown', [code]), `추가 확인 필요 · ${label} 정보 확인이 필요합니다.`)
+    assert.equal(message('not_eligible', [code]), `대상 조건 미충족 · ${label} 조건을 충족하지 않습니다.`)
+  }
+  assert.equal(message('unknown', ['additional_confirmation']), '추가 확인 필요 · 공식 조건의 추가 확인이 필요합니다.')
+  assert.equal(message('not_eligible', ['policy_inactive']), '대상 조건 미충족 · 현재 적용 중인 정책이 아닙니다.')
+  assert.equal(message('eligible', []), '대상 조건 충족')
+  assert.equal(message('unknown', ['<script>unknown</script>']), '추가 확인 필요 · 상세에서 대상 조건을 확인해 주세요.')
+})
+
 test('정책 시연은 검색·카테고리·상태·페이지를 조합하고 빈 결과를 구분한다', async () => {
   const policies = demoPolicies()
   const first = await policies.list()
@@ -434,6 +464,7 @@ test('정책 시연은 검색·카테고리·상태·페이지를 조합하고 �
   assert.equal((await policies.list({}, { cards: ['k_pass'] })).total, 1)
   assert.equal((await policies.list({}, { cards: ['other_or_none'] })).total, 0)
   assert.equal((await policies.list({ state: 'active' })).total, 3)
+  assert.equal((await policies.list({ state: 'all' })).total, 5)
   assert.equal((await policies.list({ state: 'ended' })).total, 1)
   assert.equal((await policies.list({ state: 'expired' })).total, 1)
   assert.equal((await policies.list({ q: ' K-패스 ', category: 'transport_card', state: 'active' })).total, 1)
@@ -470,17 +501,17 @@ test('정책 적용 시작일·종료일 포함 경계와 한국 기준일을 �
   assert.equal((await kst.detail('demo-k-pass')).policy.reference_date, '2027-01-01')
 })
 
-test('미확정 정책 HTTP 계약은 경로 추측·네트워크 호출·시연 성공 대체를 하지 않는다', async () => {
+test('실제 정책은 시연 키를 UUID로 사용하지 않고 서버 오류를 유지한다', async () => {
   let called = 0
-  const live = context.BoSo.createPolicies({ services: { mode: 'live', request() { called++ } } })
-  await assert.rejects(live.list(), { code: 'POLICY_API_UNAVAILABLE' })
-  await assert.rejects(live.detail('demo-k-pass'), { code: 'POLICY_API_UNAVAILABLE' })
-  assert.equal(called, 0)
+  const live = context.BoSo.createPolicies({ services: { mode: 'live', request() { called++; throw new TypeError('network') } } })
+  await assert.rejects(live.list(), /network/)
+  await assert.rejects(live.detail('demo-k-pass'), { code: 'POLICY_NOT_FOUND' })
+  assert.equal(called, 1)
 })
 
 test('정책 필터·URL은 허용 값을 검사하고 검색어를 안전한 해시로 인코딩한다', () => {
   const { normalizePolicyFilters, policyHref, safePolicyUrl } = context.BoSo
-  for (const filter of [{ q: 'x'.repeat(101) }, { category: '__proto__' }, { state: 'constructor' }, { page: 0 }, { page: -1 }, { page: '1.5' }, { page: '1x' }]) assert.throws(() => normalizePolicyFilters(filter), { code: 'INVALID_POLICY_FILTER' })
+  for (const filter of [{ q: 'x'.repeat(101) }, { category: '__proto__' }, { state: 'constructor' }, { state: 'superseded' }, { page: 0 }, { page: -1 }, { page: '1.5' }, { page: '1x' }]) assert.throws(() => normalizePolicyFilters(filter), { code: 'INVALID_POLICY_FILTER' })
   const href = policyHref({ q: 'a&state=ended', category: 'transport_card', page: 2 }, 'demo-k-pass')
   const query = new URLSearchParams(href.split('?')[1])
   assert.equal(query.get('q'), 'a&state=ended')
@@ -488,4 +519,61 @@ test('정책 필터·URL은 허용 값을 검사하고 검색어를 안전한 �
   assert.equal(query.get('id'), 'demo-k-pass')
   assert.equal(safePolicyUrl('https://example.com/policy'), 'https://example.com/policy')
   for (const url of ['javascript:alert(1)', '//evil.example', 'http://example.com', 'https://user:pass@example.com', 'https://example.com?q=secret', 'https://example.com/#x', 'https://example.com:8443/', 'https://example.com/\npath']) assert.equal(safePolicyUrl(url), null)
+})
+
+
+test('탭 간 갱신은 직렬화하고 다른 탭 로그아웃은 늦은 응답을 폐기한다', async () => {
+  const channels = []
+  let queue = Promise.resolve()
+  const shared = vm.createContext({ URL, Headers, AbortSignal, TextEncoder,
+    navigator: { locks: { request(name, action) { assert.equal(name, 'boso.auth.v1'); const next = queue.then(action); queue = next.catch(() => {}); return next } } },
+    BroadcastChannel: class {
+      constructor() { channels.push(this) }
+      postMessage(data) { for (const channel of channels) if (channel !== this) channel.onmessage?.({ data }) }
+    },
+  })
+  vm.runInContext(source, shared)
+  vm.runInContext(await readFile(resolve(root, 'src/auth.js'), 'utf8'), shared)
+  let clock = Date.now(), active = 0, maximum = 0, rotations = 0, finish
+  const request = async (path) => {
+    if (path.endsWith('/csrf')) return { csrf_token: 'csrf-test' }
+    if (path.endsWith('/refresh')) {
+      active++; maximum = Math.max(maximum, active); rotations++
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      active--
+      return { ...grant(), expires_in: 1 }
+    }
+    if (path.endsWith('/me')) return testUser
+    if (path.endsWith('/logout')) return undefined
+    if (path === '/slow') return new Promise((resolve) => { finish = resolve })
+    return { ok: true }
+  }
+  const make = () => {
+    const store = shared.BoSo.createStore({ auth: { status: 'anonymous' } })
+    return { store, auth: shared.BoSo.createAuth({ store, services: { mode: 'live', request }, now: () => clock }) }
+  }
+  const a = make(), b = make()
+  await Promise.all([a.auth.initialize(), b.auth.initialize()])
+  clock += 2000
+  await Promise.all([a.auth.request('/probe'), b.auth.request('/probe')])
+  assert.equal(maximum, 1)
+  assert.equal(rotations, 4)
+  const pending = b.auth.request('/slow')
+  await a.auth.logout()
+  assert.equal(b.store.getState().auth.status, 'anonymous')
+  finish({ old: true })
+  await assert.rejects(pending, { code: 'AUTH_REQUIRED' })
+})
+
+test('탭 간 잠금 미지원 환경은 실제 인증 요청을 보내지 않는다', async () => {
+  const isolated = vm.createContext({ URL, Headers, AbortSignal, TextEncoder })
+  vm.runInContext(source, isolated)
+  vm.runInContext(await readFile(resolve(root, 'src/auth.js'), 'utf8'), isolated)
+  let calls = 0
+  const store = isolated.BoSo.createStore({ auth: { status: 'anonymous' } })
+  const auth = isolated.BoSo.createAuth({ store, services: { mode: 'live', request() { calls++ } } })
+  await assert.rejects(auth.login(testUser.email, secretPassword), { code: 'AUTH_COORDINATION_UNAVAILABLE' })
+  await auth.initialize()
+  assert.equal(store.getState().auth.status, 'unavailable')
+  assert.equal(calls, 0)
 })
