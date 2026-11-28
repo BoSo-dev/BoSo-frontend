@@ -28,6 +28,7 @@
       ORIGIN_NOT_ALLOWED: '현재 주소에서는 인증할 수 없습니다. 개발 화면은 localhost:5173으로 열어 주세요.',
       CSRF_FAILED: '인증 정보를 확인할 수 없습니다. 화면을 새로고침한 후 다시 시도해 주세요.',
       AUTH_NOT_CONFIGURED: '서버의 인증 설정이 준비되지 않았습니다. 관리자에게 확인해 주세요.',
+      AUTH_COORDINATION_UNAVAILABLE: '이 브라우저는 안전한 여러 탭 인증을 지원하지 않습니다. 최신 브라우저에서 다시 로그인해 주세요.',
       BUSY: '인증 요청을 처리 중입니다. 잠시 기다려 주세요.',
       DEMO_CRYPTO_UNAVAILABLE: '이 브라우저에서는 계정 생성 시연을 지원하지 않습니다. 시연 계정으로 둘러보기를 이용해 주세요.',
     }
@@ -45,6 +46,14 @@
     let busy = false
     let generation = 0
     const accounts = new Map()
+    const channel = services.mode === 'live' && global.BroadcastChannel ? new global.BroadcastChannel('boso.auth.v1') : null
+    const coordinated = Boolean(global.navigator?.locks?.request && channel)
+    const lock = (action) => {
+      if (!coordinated) throw failure('AUTH_COORDINATION_UNAVAILABLE', '탭 간 인증 조율을 지원하지 않습니다.')
+      return global.navigator.locks.request('boso.auth.v1', action)
+    }
+    const broadcast = () => channel?.postMessage({ type: 'changed' })
+    if (channel) channel.onmessage = (event) => { if (event.data?.type === 'changed') clear() }
     const publish = (status, user = null, error = null) => store.setState({ auth: Object.freeze({ status, user, error }) })
     const clear = (silent = false) => {
       generation++
@@ -52,10 +61,10 @@
       expiresAt = sessionEnd = 0
       if (!silent) publish('anonymous')
     }
-    async function exclusive(action) {
+    async function exclusive(action, shared = false) {
       if (busy) throw failure('BUSY', '인증 요청 처리 중입니다.')
       busy = true
-      try { return await action() } finally { busy = false }
+      try { return await (shared && services.mode === 'live' ? lock(action) : action()) } finally { busy = false }
     }
     function userResponse(user) {
       if (!user || typeof user.id !== 'string' || typeof user.email !== 'string' || user.is_active !== true) {
@@ -78,9 +87,10 @@
     async function refresh() {
       if (refreshing) return refreshing
       const version = generation
-      refreshing = (async () => {
+      refreshing = lock(async () => {
         try {
-          if (!csrf) {
+          if (generation !== version) throw failure('AUTH_REQUIRED', '인증 상태가 변경되었습니다.', 401)
+          {
             const result = await requestApi(`${endpoint}/csrf`, { method: 'POST', json: {} })
             if (typeof result?.csrf_token !== 'string' || !result.csrf_token) throw failure('INVALID_RESPONSE', 'CSRF 응답 형식 오류')
             if (generation !== version) throw failure('AUTH_REQUIRED', '인증 상태가 변경되었습니다.', 401)
@@ -92,13 +102,13 @@
           const currentUser = store.getState().auth?.user
           if (currentUser) {
             const refreshedUser = userResponse(await requestApi(`${endpoint}/me`, { headers: { Authorization: `Bearer ${access}` } }))
-            if (refreshedUser.id !== currentUser.id) throw failure('AUTH_REQUIRED', '계정이 변경되었습니다. 다시 로그인해 주세요.', 401)
+            if (generation !== version || refreshedUser.id !== currentUser.id) throw failure('AUTH_REQUIRED', '계정이 변경되었습니다. 다시 로그인해 주세요.', 401)
           }
         } catch (error) {
           if (error.status === 401 && generation === version) clear()
           throw error
         }
-      })()
+      })
       try { await refreshing } finally { refreshing = null }
     }
     async function request(path, options = {}) {
@@ -147,7 +157,10 @@
         publish('loading')
         try {
           await refresh()
-          publish('authenticated', userResponse(await requestApi(`${endpoint}/me`, { headers: { Authorization: `Bearer ${access}` } })))
+          const version = generation
+          const user = userResponse(await requestApi(`${endpoint}/me`, { headers: { Authorization: `Bearer ${access}` } }))
+          if (generation !== version) throw failure('AUTH_REQUIRED', '인증 상태가 변경되었습니다.', 401)
+          publish('authenticated', user)
         } catch (error) {
           clear()
           if (error.status !== 401) publish('unavailable', null, authMessage(error))
@@ -165,38 +178,46 @@
         accounts.set(credentials.email, { user, salt, digest })
         return user
       }),
-      login: (email, password) => exclusive(async () => {
-        if (store.getState().auth?.status === 'authenticated') throw failure('BUSY', '이미 로그인한 계정이 있습니다.')
-        const credentials = validateCredentials(email, password)
-        clear(true)
-        if (refreshing) { try { await refreshing } catch { /* 이전 요청이 끝난 후 새 로그인 */ } }
-        if (services.mode === 'demo') {
-          const account = accounts.get(credentials.email)
-          if (!account || await demoDigest(password, account.salt) !== account.digest) throw failure('INVALID_CREDENTIALS', '인증 실패', 401)
-          publish('authenticated', account.user)
-          return account.user
-        }
-        try {
-          acceptGrant(await requestApi(`${endpoint}/login`, { method: 'POST', json: credentials }))
-          const user = userResponse(await requestApi(`${endpoint}/me`, { headers: { Authorization: `Bearer ${access}` } }))
-          publish('authenticated', user)
-          return user
-        } catch (error) { clear(true); throw error }
-      }),
-      logout: () => exclusive(async () => {
-        if (refreshing) { try { await refreshing } catch { /* 서버 로그아웃으로 최종 확인 */ } }
-        if (services.mode === 'live') {
+      login: async (email, password) => {
+        if (refreshing) { try { await refreshing } catch { /* 이전 갱신 완료 후 로그인 */ } }
+        return exclusive(async () => {
+          if (store.getState().auth?.status === 'authenticated') throw failure('BUSY', '이미 로그인한 계정이 있습니다.')
+          const credentials = validateCredentials(email, password)
+          clear(true)
+          const version = generation
+          if (services.mode === 'demo') {
+            const account = accounts.get(credentials.email)
+            if (!account || await demoDigest(password, account.salt) !== account.digest) throw failure('INVALID_CREDENTIALS', '인증 실패', 401)
+            publish('authenticated', account.user)
+            return account.user
+          }
           try {
-            if (!csrf) {
-              const result = await requestApi(`${endpoint}/csrf`, { method: 'POST', json: {} })
-              if (typeof result?.csrf_token !== 'string' || !result.csrf_token) throw failure('INVALID_RESPONSE', 'CSRF 응답 형식 오류')
-              csrf = result.csrf_token
-            }
-            await requestApi(`${endpoint}/logout`, { method: 'POST', json: {}, headers: { 'X-CSRF-Token': csrf } })
-          } catch (error) { if (error.status !== 401) throw error }
-        }
-        clear()
-      }),
+            acceptGrant(await requestApi(`${endpoint}/login`, { method: 'POST', json: credentials }))
+            const user = userResponse(await requestApi(`${endpoint}/me`, { headers: { Authorization: `Bearer ${access}` } }))
+            if (generation !== version) throw failure('AUTH_REQUIRED', '인증 상태가 변경되었습니다.', 401)
+            broadcast()
+            publish('authenticated', user)
+            return user
+          } catch (error) { clear(true); throw error }
+        }, true)
+      },
+      logout: async () => {
+        if (refreshing) { try { await refreshing } catch { /* 이전 갱신 완료 후 로그아웃 */ } }
+        return exclusive(async () => {
+          if (services.mode === 'live') {
+            try {
+              {
+                const result = await requestApi(`${endpoint}/csrf`, { method: 'POST', json: {} })
+                if (typeof result?.csrf_token !== 'string' || !result.csrf_token) throw failure('INVALID_RESPONSE', 'CSRF 응답 형식 오류')
+                csrf = result.csrf_token
+              }
+              await requestApi(`${endpoint}/logout`, { method: 'POST', json: {}, headers: { 'X-CSRF-Token': csrf } })
+            } catch (error) { if (error.status !== 401) throw error }
+          }
+          clear()
+          broadcast()
+        }, true)
+      },
       enterDemo: () => exclusive(async () => {
         if (services.mode !== 'demo') throw failure('AUTH_REQUIRED', '시연 모드에서만 이용할 수 있습니다.')
         const user = userResponse({ id: '00000000-0000-4000-8000-000000000001', email: 'demo@boso.example', is_active: true, created_at: '2026-01-01T00:00:00Z' })

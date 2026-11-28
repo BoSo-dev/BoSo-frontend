@@ -7,7 +7,7 @@ import { webcrypto } from 'node:crypto'
 import { buildHtml, root } from '../scripts/build.mjs'
 
 const source = await readFile(resolve(root, 'src/services.js'), 'utf8')
-const context = vm.createContext({ URL, URLSearchParams, Headers, TextEncoder, AbortSignal, crypto: webcrypto })
+const context = vm.createContext({ navigator: { locks: { request: async (name, action) => action() } }, BroadcastChannel: class { postMessage() {} }, URL, URLSearchParams, Headers, TextEncoder, AbortSignal, crypto: webcrypto })
 vm.runInContext(source, context)
 vm.runInContext(await readFile(resolve(root, 'src/auth.js'), 'utf8'), context)
 vm.runInContext(await readFile(resolve(root, 'src/profile.js'), 'utf8'), context)
@@ -117,7 +117,7 @@ const grant = (token = 'access-test') => ({ access_token: token, csrf_token: 'cs
 const denied = (status = 401, code = 'AUTH_REQUIRED') => new context.BoSo.ApiError(status, { code, message: 'test error' })
 function authFixture(request, mode = 'live', options = {}) {
   const store = createStore({ auth: { status: 'anonymous', user: null, error: null } })
-  const auth = context.BoSo.createAuth({ services: { mode, request }, store, ...options })
+  const auth = context.BoSo.createAuth({ services: { mode, request: (path, init) => path.endsWith('/csrf') && options.bootstrap !== false ? Promise.resolve({ csrf_token: 'csrf-test' }) : request(path, init) }, store, ...options })
   return { auth, store }
 }
 
@@ -162,7 +162,7 @@ test('세션 복원은 JSON CSRF → 갱신 → Bearer 사용자 확인이며 �
     if (path.endsWith('/me')) return testUser
     if (path.endsWith('/logout')) return undefined
     throw new Error('Unexpected endpoint')
-  })
+  }, 'live', { bootstrap: false })
   await auth.initialize()
   assert.deepEqual(calls.map(({ path }) => path), ['/api/v1/auth/csrf', '/api/v1/auth/refresh', '/api/v1/auth/me'])
   assert.equal(JSON.stringify(calls[0].init.json), '{}')
@@ -172,8 +172,8 @@ test('세션 복원은 JSON CSRF → 갱신 → Bearer 사용자 확인이며 �
   assert.ok(!JSON.stringify(store.getState()).includes('access-test'))
   assert.ok(!JSON.stringify(store.getState()).includes('csrf-test'))
   await auth.logout()
-  assert.equal(calls[3].init.headers['X-CSRF-Token'], 'csrf-test')
-  assert.equal(JSON.stringify(calls[3].init.json), '{}')
+  assert.equal(calls[4].init.headers['X-CSRF-Token'], 'csrf-test')
+  assert.equal(JSON.stringify(calls[4].init.json), '{}')
   assert.equal(store.getState().auth.user, null)
 })
 
@@ -488,4 +488,61 @@ test('정책 필터·URL은 허용 값을 검사하고 검색어를 안전한 �
   assert.equal(query.get('id'), 'demo-k-pass')
   assert.equal(safePolicyUrl('https://example.com/policy'), 'https://example.com/policy')
   for (const url of ['javascript:alert(1)', '//evil.example', 'http://example.com', 'https://user:pass@example.com', 'https://example.com?q=secret', 'https://example.com/#x', 'https://example.com:8443/', 'https://example.com/\npath']) assert.equal(safePolicyUrl(url), null)
+})
+
+
+test('탭 간 갱신은 직렬화하고 다른 탭 로그아웃은 늦은 응답을 폐기한다', async () => {
+  const channels = []
+  let queue = Promise.resolve()
+  const shared = vm.createContext({ URL, Headers, AbortSignal, TextEncoder,
+    navigator: { locks: { request(name, action) { assert.equal(name, 'boso.auth.v1'); const next = queue.then(action); queue = next.catch(() => {}); return next } } },
+    BroadcastChannel: class {
+      constructor() { channels.push(this) }
+      postMessage(data) { for (const channel of channels) if (channel !== this) channel.onmessage?.({ data }) }
+    },
+  })
+  vm.runInContext(source, shared)
+  vm.runInContext(await readFile(resolve(root, 'src/auth.js'), 'utf8'), shared)
+  let clock = Date.now(), active = 0, maximum = 0, rotations = 0, finish
+  const request = async (path) => {
+    if (path.endsWith('/csrf')) return { csrf_token: 'csrf-test' }
+    if (path.endsWith('/refresh')) {
+      active++; maximum = Math.max(maximum, active); rotations++
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      active--
+      return { ...grant(), expires_in: 1 }
+    }
+    if (path.endsWith('/me')) return testUser
+    if (path.endsWith('/logout')) return undefined
+    if (path === '/slow') return new Promise((resolve) => { finish = resolve })
+    return { ok: true }
+  }
+  const make = () => {
+    const store = shared.BoSo.createStore({ auth: { status: 'anonymous' } })
+    return { store, auth: shared.BoSo.createAuth({ store, services: { mode: 'live', request }, now: () => clock }) }
+  }
+  const a = make(), b = make()
+  await Promise.all([a.auth.initialize(), b.auth.initialize()])
+  clock += 2000
+  await Promise.all([a.auth.request('/probe'), b.auth.request('/probe')])
+  assert.equal(maximum, 1)
+  assert.equal(rotations, 4)
+  const pending = b.auth.request('/slow')
+  await a.auth.logout()
+  assert.equal(b.store.getState().auth.status, 'anonymous')
+  finish({ old: true })
+  await assert.rejects(pending, { code: 'AUTH_REQUIRED' })
+})
+
+test('탭 간 잠금 미지원 환경은 실제 인증 요청을 보내지 않는다', async () => {
+  const isolated = vm.createContext({ URL, Headers, AbortSignal, TextEncoder })
+  vm.runInContext(source, isolated)
+  vm.runInContext(await readFile(resolve(root, 'src/auth.js'), 'utf8'), isolated)
+  let calls = 0
+  const store = isolated.BoSo.createStore({ auth: { status: 'anonymous' } })
+  const auth = isolated.BoSo.createAuth({ store, services: { mode: 'live', request() { calls++ } } })
+  await assert.rejects(auth.login(testUser.email, secretPassword), { code: 'AUTH_COORDINATION_UNAVAILABLE' })
+  await auth.initialize()
+  assert.equal(store.getState().auth.status, 'unavailable')
+  assert.equal(calls, 0)
 })
