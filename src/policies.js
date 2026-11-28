@@ -177,6 +177,18 @@
     text('period', (row.is_example ? '적용 기간(시연): ' : '적용 기간: ') + row.effective_from + ' ~ ' + (row.effective_until || '종료일 미정'))
     text('review', `검수일${row.is_example ? '(시연)' : ''}: ${row.reviewed_on} · 버전 ${row.version}`)
   }
+  function policyEligibilityMessage(row) {
+    const status = { eligible: '대상 조건 충족', not_eligible: '대상 조건 미충족', unknown: '추가 확인 필요' }[row.eligibility_state]
+    if (!status) return ''
+    const labels = { age: '나이', region_code: '거주 지역', transport_cards: '보유 교통카드', transport_modes: '이동 수단' }
+    const reasons = row.eligibility_reasons.map((code) => {
+      if (code === 'additional_confirmation') return '공식 조건의 추가 확인이 필요합니다.'
+      if (code === 'policy_inactive') return '현재 적용 중인 정책이 아닙니다.'
+      if (Object.hasOwn(labels, code)) return labels[code] + (row.eligibility_state === 'not_eligible' ? ' 조건을 충족하지 않습니다.' : ' 정보 확인이 필요합니다.')
+      return '상세에서 대상 조건을 확인해 주세요.'
+    })
+    return [status, ...new Set(reasons)].join(' · ')
+  }
   function policyCard(row, filters, home = false) {
     const fragment = document.getElementById('policy-card').content.cloneNode(true)
     const article = fragment.querySelector('article')
@@ -186,7 +198,7 @@
     link.textContent = row.title
     link.href = policyHref(filters, (row.policy_id || row.policy_key))
     article.querySelector('[data-policy-card-detail]').href = link.href
-    article.querySelector('[data-policy-card-change]').textContent = row.change_summary || (row.eligibility_state ? ({ eligible: '대상 조건 충족', not_eligible: '대상 조건 미충족', unknown: '추가 확인 필요' })[row.eligibility_state] + ' · ' + row.eligibility_reasons.join(' · ') : '상세에서 변경 내용을 확인해 주세요.')
+    article.querySelector('[data-policy-card-change]').textContent = row.change_summary || policyEligibilityMessage(row) || '상세에서 변경 내용을 확인해 주세요.'
     article.querySelector('[data-policy-card-before]').textContent = row.version > 1 ? '이전 정책 안내를 확인해 주세요.' : '이전 버전이 없는 최초 안내입니다.'
     article.querySelector('[data-policy-card-after]').textContent = row.summary
     if (home) {
@@ -392,5 +404,5 @@
     return () => { disposed = true; sequence++; global.clearTimeout(start); controller.abort() }
   }
 
-  Object.assign(global.BoSo, { createPolicies, normalizePolicyFilters, safePolicyUrl, policyMessage, mountPolicies, policyHref })
+  Object.assign(global.BoSo, { createPolicies, normalizePolicyFilters, safePolicyUrl, policyMessage, policyEligibilityMessage, mountPolicies, policyHref })
 })(globalThis)

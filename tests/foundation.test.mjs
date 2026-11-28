@@ -438,6 +438,18 @@ test('전체 상태는 공개·맞춤 요청 모두 all로 전달하고 개별 �
   }
 })
 
+test('맞춤 정책 사유는 정보 부족·조건 미충족을 구분하고 알 수 없는 코드를 노출하지 않는다', () => {
+  const message = (state, reasons) => context.BoSo.policyEligibilityMessage({ eligibility_state: state, eligibility_reasons: reasons })
+  for (const [code, label] of [['age', '나이'], ['region_code', '거주 지역'], ['transport_cards', '보유 교통카드'], ['transport_modes', '이동 수단']]) {
+    assert.equal(message('unknown', [code]), `추가 확인 필요 · ${label} 정보 확인이 필요합니다.`)
+    assert.equal(message('not_eligible', [code]), `대상 조건 미충족 · ${label} 조건을 충족하지 않습니다.`)
+  }
+  assert.equal(message('unknown', ['additional_confirmation']), '추가 확인 필요 · 공식 조건의 추가 확인이 필요합니다.')
+  assert.equal(message('not_eligible', ['policy_inactive']), '대상 조건 미충족 · 현재 적용 중인 정책이 아닙니다.')
+  assert.equal(message('eligible', []), '대상 조건 충족')
+  assert.equal(message('unknown', ['<script>unknown</script>']), '추가 확인 필요 · 상세에서 대상 조건을 확인해 주세요.')
+})
+
 test('정책 시연은 검색·카테고리·상태·페이지를 조합하고 빈 결과를 구분한다', async () => {
   const policies = demoPolicies()
   const first = await policies.list()
