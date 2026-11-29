@@ -1,5 +1,7 @@
 # 프론트엔드 구조
 
+최신 서버 1~5단계 연동 및 검증 범위는 [최종 연동 증빙](evidence/final-integration-20261129/README.md)을 따른다. 아래 초기 단계의 미검증 기록과 구분한다.
+
 HTML·CSS·Vanilla JavaScript를 사용하며 Node 내장 통합기로 단일 HTML을 만든다. React·Vite·TypeScript·React Router·Vitest는 제거했다. 기존 공통 레이아웃·CSS·PNG는 전환해 재사용했다.
 
 ## 배치와 확장
@@ -15,6 +17,8 @@ HTML·CSS·Vanilla JavaScript를 사용하며 Node 내장 통합기로 단일 HT
 - src/styles.css, src/assets/: 기존 디자인과 캐릭터
 - scripts/build.mjs, scripts/serve.mjs: 통합 생성과 로컬 확인
 - tests/foundation.test.mjs: Node 내장 테스트
+- tests/features.test.mjs: 서비스 계약·시연·인증 소유권 회귀 검사
+- scripts/verify-integration.mjs, tests/integration-backend.py: 선택적 실제 브라우저·격리 FastAPI/SQLite 연동 검증. 런타임 의존성이나 운영 서버 기능이 아니다.
 
 빈 도메인 폴더나 공통 UI JS는 만들지 않는다. services → auth → profile → policies → feature-kit → todos → chat → notifications → app 순서로 일반 script를 연결한다. 후속 업무 요청·시연 처리는 해당 기능에 두고 공통 클라이언트에 도메인 분기를 늘리지 않는다.
 

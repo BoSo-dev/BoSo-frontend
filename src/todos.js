@@ -114,9 +114,8 @@
       if (row.completed_at) panel.append(f.el('p', { class: 'field-help' }, '완료 기록: ' + new Date(row.completed_at).toLocaleString('ko-KR')))
       const actions = f.el('div', { class: 'profile-actions' })
       if (row.status !== 'archived') actions.append(f.button(row.status === 'completed' ? '완료 취소' : '완료했어요', () => { void change(row.id, row.status !== 'completed') }))
-      if (services.mode !== 'demo') actions.append(f.link('?? ??', '#/policies?id=' + encodeURIComponent(row.policy_id)))
+      if (services.mode !== 'demo') actions.append(f.link('관련 정책', '#/policies?id=' + encodeURIComponent(row.policy_id) + '&version_id=' + encodeURIComponent(row.policy_version_id)))
       if (services.mode === 'demo') actions.append(f.link('관련 정책 예시', '#/policies?id=' + encodeURIComponent(row.demo_policy_key || 'demo-k-pass')))
-      else panel.append(f.el('p', { class: 'field-help' }, '관련 정책 상세 안내는 준비 중입니다.'))
       panel.append(actions); body.replaceChildren(panel)
     }
     async function load() {

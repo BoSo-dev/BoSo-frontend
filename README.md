@@ -26,7 +26,7 @@ check는 ESLint → Node 내장 테스트 → 통합 빌드 → Git 공백 검�
 
 **제출 파일은 `dist/BoSo.html` 하나**입니다. CSS·일반 JS·PNG를 포함하므로 복사 후 더블클릭으로 열 수 있습니다. 열람자에게 Node.js나 node_modules는 필요 없습니다. 개발용 index.html과 과거 Vite 출력은 제출하지 않습니다.
 
-시연은 로그인 화면의 시연 계정 진입을 사용하면 됩니다. 아래 제출 확인 절차를 따르세요. 실제 DB·Gemini 통합과 운영 배포는 별도 검증이 필요합니다.
+시연은 로그인 화면의 시연 계정 진입을 사용하면 됩니다. 아래 제출 확인 절차를 따르세요. 최신 서버와 격리 FastAPI/SQLite 연동은 검증했으며, 실제 Gemini 응답·PostgreSQL 운영 환경·배포는 별도 확인이 필요합니다. [최종 연동 결과와 화면 캡처](docs/evidence/final-integration-20261129/README.md)를 참고하세요.
 
 ## 최소 구조
 
