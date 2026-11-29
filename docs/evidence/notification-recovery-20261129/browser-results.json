@@ -1,0 +1,572 @@
+{
+  "serverCommit": "b58835c6f99320e6c74383cac6b82539dcdb54a1",
+  "aiCommit": "173050d5826fb4e62e83a9da04462f48dd92a08f",
+  "backend": "Actual FastAPI HTTP + disposable SQLite; synthetic policies and analysis double; no Gemini calls",
+  "checks": [
+    {
+      "name": "generated single HTML matches current sources",
+      "result": "pass"
+    },
+    {
+      "name": "server eligibility: eligible / unknown / not_eligible",
+      "result": "pass"
+    },
+    {
+      "name": "only eligible policy gets an application To-Do",
+      "result": "pass"
+    },
+    {
+      "name": "actual backend publication updates existing users",
+      "result": "pass"
+    },
+    {
+      "name": "pending To-Do ID preserved and version updated",
+      "result": "pass"
+    },
+    {
+      "name": "completed ID / original action / completion time preserved",
+      "result": "pass"
+    },
+    {
+      "name": "header badge includes policy and To-Do notifications",
+      "result": "pass"
+    },
+    {
+      "name": "policy read reduces combined unread count",
+      "result": "pass"
+    },
+    {
+      "name": "policy event opens its published version",
+      "result": "pass"
+    },
+    {
+      "name": "ended policy archives pending To-Do",
+      "result": "pass"
+    },
+    {
+      "name": "legacy read-all does not mark policy events read",
+      "result": "pass"
+    },
+    {
+      "name": "error page retains category tabs and retry",
+      "result": "pass"
+    },
+    {
+      "name": "API error remains live without demo fallback",
+      "result": "pass"
+    },
+    {
+      "name": "policy failure does not block To-Do notification navigation",
+      "result": "pass"
+    },
+    {
+      "name": "retry recovers policy notifications on the same route",
+      "result": "pass"
+    },
+    {
+      "name": "actual chat API stores an insufficient-evidence response",
+      "result": "pass"
+    },
+    {
+      "name": "mobile has no horizontal overflow",
+      "result": "pass"
+    },
+    {
+      "name": "keyboard opens the To-Do notification tab",
+      "result": "pass"
+    },
+    {
+      "name": "single HTML outside source tree works offline in demo mode",
+      "result": "pass"
+    },
+    {
+      "name": "no uncaught browser errors",
+      "result": "pass"
+    }
+  ],
+  "requests": [
+    {
+      "path": "/api/v1/policies/categories",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/csrf",
+      "method": "POST",
+      "status": 401
+    },
+    {
+      "path": "/api/v1/policies/categories",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/signup",
+      "method": "POST",
+      "status": 201
+    },
+    {
+      "path": "/api/v1/auth/login",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/auth/me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me/options",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/categories",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/todos/summary",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me",
+      "method": "PATCH",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/categories",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me/options",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/for-me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/todos/sync",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/for-me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/todos",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/categories",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me/options",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/5735ea98-aed3-4a78-a977-26b8a7e71fa3",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/5735ea98-aed3-4a78-a977-26b8a7e71fa3/changes",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/5735ea98-aed3-4a78-a977-26b8a7e71fa3/versions",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/for-me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/todos/summary",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/todos",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/todos/f5fe7605-0dc3-41b9-97a3-e2430ab68513",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/910a4137-68d9-4412-b2bf-b6cbac25cba8/read",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/910a4137-68d9-4412-b2bf-b6cbac25cba8/read",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/categories",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me/options",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/b9463e73-4b35-4576-a2db-182916c4f584/versions",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/b9463e73-4b35-4576-a2db-182916c4f584/versions/2",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/b9463e73-4b35-4576-a2db-182916c4f584/changes",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/b9463e73-4b35-4576-a2db-182916c4f584/versions",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/for-me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/todos/summary",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/todos",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/read-all",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/categories",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me/options",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/policies/for-me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events",
+      "method": "GET",
+      "status": 503
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/sync",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events",
+      "method": "GET",
+      "status": 503
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me/options",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/me",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/chat/conversations",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/chat/conversations",
+      "method": "POST",
+      "status": 201
+    },
+    {
+      "path": "/api/v1/chat/conversations/8fbe9914-c2c0-47f9-aefc-c0a35875093a/messages",
+      "method": "POST",
+      "status": 201
+    },
+    {
+      "path": "/api/v1/chat/conversations",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/policy-events/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/unread-count",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "path": "/api/v1/notifications/sync",
+      "method": "POST",
+      "status": 200
+    }
+  ],
+  "screenshots": [
+    "api-policy-list.png",
+    "api-policy-unknown.png",
+    "api-todos-updated.png",
+    "api-policy-events.png",
+    "api-policy-version.png",
+    "api-todos-archived.png",
+    "api-empty.png",
+    "api-error.png",
+    "api-error-recovered.png",
+    "api-chat-insufficient.png",
+    "api-mobile.png",
+    "single-html-offline-mobile.png"
+  ],
+  "htmlSha256": "68ed805eeee415f151af8bcf5fe2f1e443a20caaa3630f928482eb8af56962de",
+  "browserErrors": [],
+  "offlineHttpRequests": 0,
+  "status": "passed"
+}
