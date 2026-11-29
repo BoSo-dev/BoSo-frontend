@@ -48,4 +48,5 @@
 - 커밋·PR 제목은 <type>(<scope>): <한국어 설명>이다. 커밋 시 .agents/skills/boso-commit/SKILL.md, PR 작성 시 .agents/skills/boso-pr/SKILL.md를 읽는다. 스킬 읽기는 Git 쓰기 권한을 부여하지 않는다.
 - 지침과 README는 실제 명령·구조와 함께 갱신한다. Python·DB·마이그레이션 전용 규칙을 복사하지 않는다. 충돌 시 사용자 지시를 우선하고 미해결 충돌은 보고한다.
 - 챗봇은 src/chat.js, 알림은 src/notifications.js에서 관리한다. 챗봇 request_id의 재시도 동일성을 유지하고 실제 대화·프로필·To-Do 응답을 브라우저 영구 저장소에 저장하지 않는다. 알림은 확인한 HTTP 동기화·목록·개수·읽음 계약을 사용하며 실제 응답을 영속 저장하지 않는다.
+- 정책 변경 알림은 /notifications/policy-events API로 분리한다. 기존 read-all은 할 일 알림에만 적용하며 정책 모두 읽음 API를 추측하지 않는다. 헤더는 두 종류의 미읽음을 합산하고 늦은 결과를 폐기한다. 알림·완료 To-Do의 version_id는 정책 이력에서 버전 번호로 찾아 해당 게시 버전을 연다. 과거 버전의 상세에 현재 적격 판단을 표시할 때는 현재 버전 기준임을 명시한다.
 - 최종 단일 HTML 검증은 소스 트리 밖 파일 직접 열기·네트워크 없는 시연·주요 흐름·모바일·키보드를 포함한다. API 대역 검증과 실제 FastAPI/DB/Gemini 통합 검증 결과를 구분한다.

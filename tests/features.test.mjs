@@ -182,7 +182,7 @@ test('실제 알림은 필터·동기화·읽음 계약을 변환하고 늦은 �
   assert.equal(result.items[0].message, sample.body)
   assert.equal(result.items[0].target.id, sample.todo_id)
   assert.ok(calls[1].path.includes('unread=false'))
-  assert.equal((await service.summary()).unread, 1)
+  assert.equal((await service.summary()).unread, 2)
   await service.read(sample.id)
   await service.readAll()
   for (const call of calls.filter((call) => call.init?.method === 'POST')) assert.equal(JSON.stringify(call.init.json), '{}')
@@ -219,4 +219,132 @@ test('실제 정책은 서버 페이지·UUID·맞춤 상태·버전 비교를 �
   await assert.rejects(service.version(sample.policy_id, 0), { code: 'INVALID_POLICY_FILTER' })
   const broken = context.BoSo.createPolicies({ services: { mode: 'live', request: async () => ({ items: [{}], total: 1, limit: 20, offset: 0, reference_date: '2026-11-29' }) } })
   await assert.rejects(broken.list(), { code: 'INVALID_RESPONSE' })
+})
+
+test('정책 이벤트는 별도 목록·개수·읽음 API와 게시 버전을 보존한다', async () => {
+  const row = { id: webcrypto.randomUUID(), todo_id: null, policy_id: webcrypto.randomUUID(), policy_version_id: webcrypto.randomUUID(), kind: 'policy_changed', title: '변경 안내', body: '<img>추가 확인 필요', due_date: null, read_at: null, created_at: '2026-11-29T00:00:00Z' }
+  const calls = []
+  const { options } = fixture('live', async (path, init = {}) => {
+    calls.push({ path, init })
+    if (path.endsWith('/unread-count')) return { count: path.includes('/policy-events/') ? 2 : 3 }
+    if (path.endsWith('/read-all')) return { updated: 3 }
+    if (path.endsWith('/read')) return { ...row, read_at: row.created_at }
+    return { items: [row], total: 21, offset: 20, limit: 20 }
+  })
+  const service = context.BoSo.createNotifications(options)
+  const list = await service.list('unread', 20, { category: 'policy' })
+  assert.equal(list.items[0].target.id, row.policy_id)
+  assert.equal(list.items[0].policy_version_id, row.policy_version_id)
+  assert.equal(list.items[0].message, row.body)
+  assert.equal((await service.summary()).unread, 5)
+  assert.equal((await service.summary({ category: 'policy' })).unread, 2)
+  assert.ok((await service.read(row.id, { category: 'policy' })).read_at)
+  await service.readAll({ category: 'todo' })
+  assert.equal(calls[0].path, '/api/v1/notifications/policy-events?limit=20&offset=20&unread=true')
+  assert.ok(calls.some((call) => call.path === `/api/v1/notifications/policy-events/${row.id}/read` && call.init.method === 'POST'))
+  assert.equal(calls.at(-1).path, '/api/v1/notifications/read-all')
+  await assert.rejects(service.readAll({ category: 'policy' }), { code: 'INVALID_INPUT' })
+  options.auth.request = async () => ({ items: [{ ...row, policy_version_id: 'wrong' }], total: 1, limit: 20, offset: 0 })
+  await assert.rejects(service.list('all', 0, { category: 'policy' }), { code: 'INVALID_RESPONSE' })
+})
+
+test('시연의 할 일 모두 읽음은 정책 소식을 읽지 않는다', async () => {
+  const { options } = fixture()
+  const service = context.BoSo.createNotifications(options)
+  await service.readAll({ category: 'todo' })
+  assert.equal((await service.summary({ category: 'policy' })).unread, 1)
+  assert.equal((await service.summary({ category: 'todo' })).unread, 0)
+  const list = await service.list('unread', 0, { category: 'policy' })
+  assert.equal(list.items.length, 1)
+  await service.read(list.items[0].id, { category: 'policy' })
+  assert.equal((await service.summary()).unread, 0)
+})
+
+test('정책 이벤트의 늦은 응답과 계정 변경 뒤 합산 결과를 폐기한다', async () => {
+  const pending = []
+  const { options, store } = fixture('live', () => new Promise((resolve) => pending.push(resolve)))
+  const service = context.BoSo.createNotifications(options)
+  const result = service.summary()
+  assert.equal(pending.length, 2)
+  store.setState({ auth: { status: 'anonymous', user: null } })
+  pending.forEach((resolve) => resolve({ count: 99 }))
+  await assert.rejects(result, { code: 'AUTH_REQUIRED' })
+})
+
+test('알림의 버전 UUID를 서버 이력에서 찾아 정확한 이전 버전을 연다', async () => {
+  const id = webcrypto.randomUUID(), versionId = webcrypto.randomUUID()
+  const sample = { policy_id: id, version_id: versionId, policy_key: 'test-policy', version: 1, title: '이전 게시 안내', summary: '서버 요약', category: 'transport_support', state: 'superseded', is_current: false, effective_from: '2026-01-01', effective_until: null, reviewed_on: '2026-11-29', lifecycle: 'active', content: '이전 원문', change_summary: '최초', eligibility: { additional_requirements: [] }, sources: [], actions: [] }
+  const calls = []
+  const request = async (path) => {
+    calls.push(path)
+    if (path.includes('/versions?')) {
+      const offset = Number(new URL('https://example.org' + path).searchParams.get('offset'))
+      return { items: offset ? [sample] : Array.from({ length: 100 }, () => ({ ...sample, version_id: webcrypto.randomUUID(), version: 2 })), total: 101, limit: 100, offset, reference_date: '2026-11-29' }
+    }
+    if (path.includes('/changes?')) return { before: null, after: sample, changed_fields: [] }
+    return sample
+  }
+  const service = context.BoSo.createPolicies({ services: { mode: 'live', request } })
+  const result = await service.detail(id, { versionId })
+  assert.equal(result.policy.version_id, versionId)
+  assert.ok(calls.includes(`/api/v1/policies/${id}/versions?limit=100&offset=100`))
+  assert.ok(calls.includes(`/api/v1/policies/${id}/versions/1`))
+  await assert.rejects(service.detail(id, { versionId: 'bad' }), { code: 'INVALID_POLICY_FILTER' })
+  await assert.rejects(service.detail(id, { version: 1, versionId }), { code: 'INVALID_POLICY_FILTER' })
+})
+
+test('개별 정책 대상 판단은 서버의 unknown과 사유를 보존하고 빈 결과를 eligible로 추정하지 않는다', async () => {
+  const id = webcrypto.randomUUID()
+  const sample = { policy_id: id, version_id: webcrypto.randomUUID(), policy_key: 'test', version: 2, title: '정책', summary: '요약', category: 'transport_support', state: 'active', is_current: true, effective_from: '2026-01-01', effective_until: null, reviewed_on: '2026-11-29', eligibility_state: 'unknown', eligibility_reasons: ['additional_confirmation'] }
+  const { store } = fixture()
+  let items = [sample]
+  const request = async (path) => {
+    assert.ok(path.startsWith('/api/v1/policies/for-me?'))
+    return { items, total: items.length, limit: 100, offset: 0, reference_date: '2026-11-29' }
+  }
+  const service = context.BoSo.createPolicies({ services: { mode: 'live', request: () => { throw new Error('Public endpoint must not judge eligibility') } }, auth: { request }, store })
+  assert.equal((await service.assessment(id)).eligibility_state, 'unknown')
+  items = []
+  assert.equal(await service.assessment(id), null)
+  items = [{ ...sample, eligibility_state: 'guessed' }]
+  await assert.rejects(service.assessment(id), { code: 'INVALID_RESPONSE' })
+})
+
+test('정책 알림 첫 조회 실패에도 탭·새로고침을 유지하고 같은 화면에서 재시도한다', async () => {
+  const callbacks = [], messages = [], calls = []
+  const node = (tag, attrs = {}, ...children) => ({ tag, attrs, children,
+    append(...values) { this.children.push(...values) },
+    replaceChildren(...values) { this.children = values },
+  })
+  const root = node('main')
+  const local = vm.createContext({ URL, URLSearchParams, Headers, location: { hash: '#/notifications' },
+    setTimeout(callback) { callbacks.push(callback); return callbacks.length }, clearTimeout() {},
+  })
+  for (const name of ['services', 'feature-kit', 'notifications']) vm.runInContext(await readFile(new URL(`../src/${name}.js`, import.meta.url), 'utf8'), local)
+  Object.assign(local.BoSo.features, {
+    scope: () => ({ root, alive: () => true, signal: () => undefined, message: (value, failed) => messages.push({ value, failed }), dispose() {} }),
+    el: node, message: () => '일시적 오류',
+    link: (label, href) => node('a', { label, href }),
+    button: (label, action) => node('button', { label, action }),
+  })
+  let fail = true
+  const dispose = local.BoSo.mountNotifications({}, { services: { mode: 'live' }, notifications: {
+    async list(filter, offset, options) { calls.push(options.category); if (fail) throw new Error('503'); return { items: [], total: 0, limit: 20, offset: 0 } },
+    async summary() { return { unread: 0 } }, refreshUnread() {},
+  } })
+  const toolbar = root.children[0]
+  assert.ok(toolbar.children.some((item) => item.attrs.label === '할 일 알림' && item.attrs.href.includes('category=todo')))
+  const retry = toolbar.children.find((item) => item.attrs.label === '새로고침')
+  assert.ok(retry)
+  callbacks.shift()()
+  await new Promise(setImmediate)
+  assert.ok(messages.at(-1).failed)
+  assert.ok(toolbar.children.includes(retry))
+  fail = false
+  retry.attrs.action()
+  await new Promise(setImmediate)
+  assert.deepEqual(calls, ['policy', 'policy'])
+  assert.ok(messages.at(-1).value.includes('읽지 않은 알림 0개'))
+  assert.equal(root.children[1].children[0].children[0], '해당하는 알림이 없습니다.')
+  dispose()
 })
