@@ -37,6 +37,10 @@ npm.cmd run dev
 
 브라우저에서 http://localhost:5173 으로 접속합니다. 기본 API 주소는 http://localhost:8000 입니다. 실제 기능을 사용하려면 백엔드의 의존성·DB·마이그레이션·인증 설정이 준비되어 있어야 합니다. 실행 방법은 [서버 안내](https://github.com/BoSo-dev/BoSo-server/blob/develop/README.md)를 참고하세요.
 
+실제 회원 인증에는 서버의 `AUTH_JWT_KEY`, `AUTH_CSRF_KEY` 설정이 필요합니다. 둘 중 하나라도 누락되면 인증 API가 `503 AUTH_NOT_CONFIGURED`를 반환합니다. 두 키는 서버에서만 관리하며 프론트엔드에 넣지 않습니다.
+
+기본 `npm.cmd run dev`는 API 모드이므로 백엔드가 없으면 API 요청이 실패합니다. 백엔드 없이 확인하려면 `npm.cmd run build` 후 `dist/BoSo.html`을 브라우저에서 직접 열고, 로그인 화면의 시연 계정으로 진입하세요.
+
 서버 기본 CORS에 맞춰 `localhost:5173`을 사용합니다. `127.0.0.1:5173` 및 preview의 `localhost:4173`은 서로 다른 origin이므로 기본 허용 대상이 아닙니다. 특히 쿠키 인증에서는 localhost와 127.0.0.1을 혼용하지 않습니다.
 
 실제 정책 상담에는 서버의 `GEMINI_API_KEY`, `GEMINI_MODEL`이 필요합니다. 주기적 정책 수집에는 서버의 `PUBLIC_DATA_API_KEY` 등 별도 설정이 필요합니다. 키를 프론트에 넣거나 AI 저장소의 .env가 서버에 자동 적용된다고 가정하지 않습니다.
@@ -101,6 +105,8 @@ Node 테스트는 API 대역을 사용합니다. 브라우저 통합 검증은 �
 
 실제 Gemini 답변 품질, 운영 PostgreSQL/Supabase, 운영 부하·배포는 이 검증 결과에 포함하지 않습니다. main 반영이 운영 배포나 외부 서비스 검증 완료를 의미하지 않습니다.
 
+위 결과는 로컬 검증 기록입니다. GitHub Actions 실행 기록은 확인하지 않았으므로 CI 통과 결과로 해석하지 않습니다.
+
 ## 소스 구조
 
 ```text
@@ -121,7 +127,7 @@ docs/                        개발 안내·검증 결과·캡처
 
 ## 개발과 릴리스
 
-기능 개발과 통합은 develop에서 관리하고, 릴리스는 `develop → main` PR로 반영합니다. main에 직접 기능을 추가하거나 강제 Push하지 않습니다. 빌드 생성물인 dist와 node_modules, 개인 .env는 Git에서 제외합니다.
+기능은 작업 브랜치에서 개발해 develop으로 통합하고, 릴리스는 `develop → main` PR로 반영합니다. main에 직접 기능을 추가하거나 강제 Push하지 않습니다. 빌드 생성물인 dist와 node_modules, 개인 .env는 Git에서 제외합니다.
 
 - [개발 지침](AGENTS.md)
 - [구조와 확장](docs/architecture.md)
