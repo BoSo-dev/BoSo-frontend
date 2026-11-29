@@ -28,6 +28,8 @@ check는 ESLint → Node 내장 테스트 → 통합 빌드 → Git 공백 검�
 
 시연은 로그인 화면의 시연 계정 진입을 사용하면 됩니다. 아래 제출 확인 절차를 따르세요. 최신 서버와 격리 FastAPI/SQLite 연동은 검증했으며, 실제 Gemini 응답·PostgreSQL 운영 환경·배포는 별도 확인이 필요합니다. [최종 연동 결과와 화면 캡처](docs/evidence/final-integration-20261129/README.md)를 참고하세요.
 
+알림 첫 조회 실패 후 탭 이동·재시도 복구의 최신 검증은 [추가 검증 결과](docs/evidence/notification-recovery-20261129/README.md)에 기록했습니다.
+
 ## 최소 구조
 
 ```text

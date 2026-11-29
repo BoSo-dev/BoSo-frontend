@@ -116,6 +116,15 @@
     const tools = f.el('div', { class: 'feature-toolbar' }), body = f.el('section', { class: 'card feature-panel', 'aria-label': '알림 목록' })
     page.root.append(tools, body)
     let busy = false
+    // 조회 실패/대기 중에도 다른 종류의 알림으로 이동하거나 재시도할 수 있어야 한다.
+    for (const [value, label] of [['policy', '정책 소식'], ['todo', '할 일 알림']]) tools.append(f.link(label, href('all', 0, value), category === value ? 'primary' : 'subtle'))
+    for (const [value, label] of [['all', '전체'], ['unread', '안 읽음'], ['read', '읽음']]) tools.append(f.link(label, href(value), filter === value ? 'primary' : 'subtle'))
+    tools.append(f.button('새로고침', () => { void refresh() }, 'secondary'))
+    if (category === 'todo') tools.append(f.button('할 일 알림 모두 읽음', async () => {
+      if (busy) return
+      busy = true
+      try { await notifications.readAll({ signal: page.signal(), category: 'todo' }); if (await load()) page.message('할 일 알림을 모두 읽음으로 표시했습니다.') } catch (problem) { page.message(f.message(problem), true) } finally { busy = false }
+    }, 'secondary'))
     async function mark(row, navigate = false) {
       if (busy) return
       busy = true
@@ -131,15 +140,6 @@
       try {
         const [list, summary] = await Promise.all([notifications.list(filter, offset, { signal: page.signal(), category }), notifications.summary({ signal: page.signal(), category })])
         if (!page.alive()) return false
-        tools.replaceChildren()
-        for (const [value, label] of [['policy', '정책 소식'], ['todo', '할 일 알림']]) tools.append(f.link(label, href('all', 0, value), category === value ? 'primary' : 'subtle'))
-        for (const [value, label] of [['all', '전체'], ['unread', '안 읽음'], ['read', '읽음']]) tools.append(f.link(label, href(value), filter === value ? 'primary' : 'subtle'))
-        tools.append(f.button('새로고침', () => { void refresh() }, 'secondary'))
-        if (category === 'todo') tools.append(f.button('할 일 알림 모두 읽음', async () => {
-          if (busy) return
-          busy = true
-          try { await notifications.readAll({ signal: page.signal(), category: 'todo' }); if (await load()) page.message('할 일 알림을 모두 읽음으로 표시했습니다.') } catch (problem) { page.message(f.message(problem), true) } finally { busy = false }
-        }, 'secondary'))
         body.replaceChildren()
         if (!list.items.length) body.append(f.el('p', {}, '해당하는 알림이 없습니다.'))
         for (const row of list.items) {

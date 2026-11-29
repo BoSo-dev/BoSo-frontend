@@ -309,3 +309,42 @@ test('개별 정책 대상 판단은 서버의 unknown과 사유를 보존하고
   items = [{ ...sample, eligibility_state: 'guessed' }]
   await assert.rejects(service.assessment(id), { code: 'INVALID_RESPONSE' })
 })
+
+test('정책 알림 첫 조회 실패에도 탭·새로고침을 유지하고 같은 화면에서 재시도한다', async () => {
+  const callbacks = [], messages = [], calls = []
+  const node = (tag, attrs = {}, ...children) => ({ tag, attrs, children,
+    append(...values) { this.children.push(...values) },
+    replaceChildren(...values) { this.children = values },
+  })
+  const root = node('main')
+  const local = vm.createContext({ URL, URLSearchParams, Headers, location: { hash: '#/notifications' },
+    setTimeout(callback) { callbacks.push(callback); return callbacks.length }, clearTimeout() {},
+  })
+  for (const name of ['services', 'feature-kit', 'notifications']) vm.runInContext(await readFile(new URL(`../src/${name}.js`, import.meta.url), 'utf8'), local)
+  Object.assign(local.BoSo.features, {
+    scope: () => ({ root, alive: () => true, signal: () => undefined, message: (value, failed) => messages.push({ value, failed }), dispose() {} }),
+    el: node, message: () => '일시적 오류',
+    link: (label, href) => node('a', { label, href }),
+    button: (label, action) => node('button', { label, action }),
+  })
+  let fail = true
+  const dispose = local.BoSo.mountNotifications({}, { services: { mode: 'live' }, notifications: {
+    async list(filter, offset, options) { calls.push(options.category); if (fail) throw new Error('503'); return { items: [], total: 0, limit: 20, offset: 0 } },
+    async summary() { return { unread: 0 } }, refreshUnread() {},
+  } })
+  const toolbar = root.children[0]
+  assert.ok(toolbar.children.some((item) => item.attrs.label === '할 일 알림' && item.attrs.href.includes('category=todo')))
+  const retry = toolbar.children.find((item) => item.attrs.label === '새로고침')
+  assert.ok(retry)
+  callbacks.shift()()
+  await new Promise(setImmediate)
+  assert.ok(messages.at(-1).failed)
+  assert.ok(toolbar.children.includes(retry))
+  fail = false
+  retry.attrs.action()
+  await new Promise(setImmediate)
+  assert.deepEqual(calls, ['policy', 'policy'])
+  assert.ok(messages.at(-1).value.includes('읽지 않은 알림 0개'))
+  assert.equal(root.children[1].children[0].children[0], '해당하는 알림이 없습니다.')
+  dispose()
+})
